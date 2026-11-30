@@ -2460,7 +2460,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-core"
-version = "0.3.0-beta.5"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2507,7 +2507,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-i18n"
-version = "0.3.0-beta.5"
+version = "0.3.0-beta.6"
 dependencies = [
  "serde",
  "serde_json",
@@ -2539,14 +2539,14 @@ dependencies = [
 
 [[package]]
 name = "ritornello-manifest"
-version = "0.3.0-beta.5"
+version = "0.3.0-beta.6"
 dependencies = [
  "toml_edit",
 ]
 
 [[package]]
 name = "ritornello-plugin-cd"
-version = "0.3.0-beta.3"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2565,7 +2565,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-console"
-version = "0.3.0-beta.3"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2581,7 +2581,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-files"
-version = "0.3.0-beta.4"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2602,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-generic-input"
-version = "0.3.0-beta.5"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2621,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-lrclib-lyrics"
-version = "0.3.0-beta.3"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2640,7 +2640,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-mpd"
-version = "0.3.0-beta.3"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2658,7 +2658,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-musicbrainz"
-version = "0.3.0-beta.3"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2676,7 +2676,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-nrj-metas"
-version = "0.3.0-beta.3"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2694,7 +2694,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-ouifm-metas"
-version = "0.3.0-beta.3"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2713,7 +2713,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-radio"
-version = "0.3.0-beta.3"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2732,7 +2732,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-radiofrance-metas"
-version = "0.3.0-beta.3"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2750,7 +2750,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-sdk"
-version = "0.3.0-beta.5"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2766,7 +2766,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-plugin-web-streaming"
-version = "0.3.0-beta.5"
+version = "0.3.0-beta.6"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -2795,7 +2795,7 @@ dependencies = [
 
 [[package]]
 name = "ritornello-proto"
-version = "0.3.0-beta.5"
+version = "0.3.0-beta.6"
 dependencies = [
  "base64 0.23.1",
  "serde",

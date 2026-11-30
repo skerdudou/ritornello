@@ -1,39 +1,34 @@
-**Nothing to do** — replace the binaries. A device on 0.2.0, 0.3.0-beta.1 or
-0.3.0-beta.2 updates from the page once "Offer prereleases" is ticked.
+**Nothing to do** — replace the binaries. A device on 0.2.0 or on a 0.3.0
+beta updates from the page once "Offer prereleases" is ticked.
 <!-- Line 1 is checked by scripts/release-notes-guard.sh: it must open with
      "**Action required** — <what to do by hand>" when a systemd unit, a polkit
      rule, the updater or the mount helper changed since the previous release,
      or when the bootstrap PROTOCOL_VERSION or a contract major moved (wire
      break: install the core and every plugin together). -->
 
-**Ritornello 0.3.0-beta.5 — a volume choice for the lock chime, the cover margin kept when zoomed, a phone-sized download page.**
+**Ritornello 0.3.0-beta.6 — the right title on a slow share, a louder lock chime, MPD clients in steps of 5, and the kind of a switched-off plugin.**
 
 **Before rolling back generic-input to 0.2.0**, remove the lock key's binding:
 the old binary would otherwise ignore every key of the remote. A rollback of
 the core to 0.2.0 forgets the alarms: note them first.
 
-## What's new since 0.3.0-beta.4
+## What's new since 0.3.0-beta.5
 
-- **Lock chime volume** — four levels on the Configuration page, next to the chime choice. Level 2 is the loudness of beta.4 and the default; level 1 is quieter, levels 3 and 4 louder.
-- **Enlarged cover** — the margin around the picture is back at every zoom, and a pan stops short of the screen's edge.
-- **Web streaming download page** — the format and cover choices stack on a phone, so their labels no longer wrap over each other.
-- **Generic-input on a phone** — the key-code column keeps its width beside the action name.
+- **Files on a network share** — after "next" then "previous" on a slow share, the screen no longer shows the other track's title and cover; the enlarged cover falls back to the thumbnail when the full size cannot be read.
+- **Lock chime** — louder at every level; level 2, the default, now sounds as level 4 did.
+- **MPD clients (M.A.L.P.)** — volume moves in steps of 5; the speaker icon mutes and restores the volume; covers show up for album tracks.
+- **Plugins page** — a switched-off plugin shows its version, and its kind once the plugin is from this release.
+- **Presets** — swiped pages are as far apart as the columns, a short last page keeps its rows at the top, and the list's scrollbar sits in the margin.
+- **Other** — alarm volume in steps of 5; equalizer bands packed together on a wide screen; web streaming can clear its last playback failure.
 
-Not yet verified on a real device: the chime volume with the music, the
-margin while panning, and the download page on a phone.
-
-## What was in beta.4
-
-- **Lock chime** — pre-rendered and built into the core, read by mpv from a file instead of being synthesised by ffmpeg while the music plays.
-- **Covers that come back** — a cover read from a slow network share is retried four times over about twenty seconds.
-- **Track list** — the pages follow your finger while you swipe, and the scrollbar no longer sits against the right edge.
-- **Web streaming downloads** — each track is tagged with its title, its author, the video's description and its YouTube address, when the site gives them.
+Not yet verified on a real device: everything above, the share fix in
+particular, and the MPD changes with a real M.A.L.P.
 
 ## What's new since 0.2.0
 
 - **Equalizer** — 10 bands on the Configuration page, for every source; seven presets plus your own; automatic anti-clipping compensation.
 - **Remote lock & chime** — hold a key bound to "Lock (long press)" 2 s, or tap the padlock in the Player card: the remote ignores every other key.
-- The displays show LOCKED / UNLOCKED; a soft chime (five to choose from, or none, with a preview) plays on each change.
+- The displays show LOCKED / UNLOCKED; a soft chime (five to choose from, or none, with a preview, four volume levels) plays on each change.
 - **MCE remote preset** — Clear is the lock key; red and green toggle random and repeat; Video, Audio and TV pick the cd, files and radio sources.
 - **On a phone** — every page fits a 412 px screen; reorder lists by finger with the ⠿ handle.
 - Presets as a scrolling list or swiped pages; pinch, pan and double tap on the enlarged cover; volume in steps of 5, heard while dragging.
@@ -42,14 +37,16 @@ margin while panning, and the download page on a phone.
 - **Web streaming** — links are added from a dialog and progress in the list; every change is saved at once (no Save button).
 - Keep part of a single video (cut times to the millisecond, needs ffmpeg).
 - The square album art of an album track; a playlist can take the folder's `cover.jpg` alone.
-- **Files** — a track's embedded cover, tags and lyrics now follow every track change (the new cover was sometimes never shown).
-- **Other** — an **auto** theme that follows the system; the empty Length column of files is gone.
+- Downloaded tracks are tagged with the site's own title, author and description.
+- **Files** — a track's embedded cover, tags and lyrics now follow every track change; a cover on a slow share is retried, and the title stays right when the share drops.
+- **MPD clients** — volume in steps of 5, mute that restores, covers for album tracks.
+- **Other** — an **auto** theme that follows the system; a switched-off plugin shows its version and kind; the empty Length column of files is gone.
 - The journal names who asked for an update; French, German, Spanish and Italian cover the new texts.
 
 Never tried on the Pi: the equalizer, the remote lock and its chime, the sleep
 timer and alarms, the phone pages on a real phone, the web streaming add
-dialog, the embedded-cover fix (see docs/installation.md, "What has not been
-verified").
+dialog, the embedded-cover and slow-share fixes, the MPD changes (see
+docs/installation.md, "What has not been verified").
 
 ## What this release carries
 
