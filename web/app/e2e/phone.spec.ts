@@ -455,7 +455,7 @@ test('on a phone: a plugin is reordered by its handle with a finger', async ({ p
   }
 })
 
-test('on a phone: a swipe on a row scrolls; the handle does not', async ({ page, request }) => {
+test('on a phone: a swipe scrolls the page, from a row and from its handle alike', async ({ page, request }) => {
   const order = pluginOrder(request)
   await page.goto('/config')
   const before = await order()
@@ -477,20 +477,18 @@ test('on a phone: a swipe on a row scrolls; the handle does not', async ({ page,
     await expect.poll(() => scrollY(page)).toBeGreaterThan(start + 100)
     expect(await order()).toEqual(before)
 
-    // The same finger on the handle, 40 px down and still inside its own
-    // row, without the long press: no grab, and the page stays where it is. Downward
-    // would scroll the page up, so there must be room above for that to show.
+    // The same swipe starting on the handle, without the long press: the
+    // owner's report — a thumb landing on the ⠿ column to scroll the page did
+    // nothing at all. The page scrolls, and no row is grabbed. Downward, so
+    // the page scrolls back up: there must be room above for that to show.
     await page.waitForTimeout(300) // the swipe's momentum, if any, ends
     const handle = centre((await row.locator('[data-plugin-drag-handle]').boundingBox())!)
     expect(await onHandle(page, handle, '[data-plugin-drag-handle]')).toBe(true)
-    const own = (await row.boundingBox())!
-    const end = { x: handle.x, y: handle.y + 40 }
-    expect(end.y).toBeLessThan(own.y + own.height)
-    const still = await scrollY(page)
-    expect(still).toBeGreaterThan(40)
-    await touchDrag(page, handle, end)
-    await page.waitForTimeout(300)
-    expect(Math.abs((await scrollY(page)) - still)).toBeLessThanOrEqual(2)
+    const back = await scrollY(page)
+    expect(back).toBeGreaterThan(100)
+    await touchDrag(page, handle, { x: handle.x, y: handle.y + 150 })
+    await expect.poll(() => scrollY(page)).toBeLessThan(back - 60)
+    await page.waitForTimeout(500) // a move, had a row been grabbed, would be on its way
     expect(await order()).toEqual(before)
   } finally {
     await restoreOrder(request, before, page)

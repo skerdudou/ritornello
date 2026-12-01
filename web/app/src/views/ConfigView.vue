@@ -5,7 +5,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch, toast,
 } from '@ritornello/ui'
 import {
-  DesktopIcon, DiscIcon, GearIcon, InfoCircledIcon, KeyboardIcon, PlayIcon, QuestionMarkCircledIcon,
+  DesktopIcon, DiscIcon, GearIcon, InfoCircledIcon, KeyboardIcon, PlayIcon, QuestionMarkCircledIcon, TrashIcon,
 } from '@radix-icons/vue'
 import { computed, onMounted, onUnmounted, ref, type Component } from 'vue'
 import { RouterLink } from 'vue-router'
@@ -1793,13 +1793,23 @@ function goTo(id: string) {
                         :title="p.privileged ? t('plugin_privileged_note') : undefined"
                         class="inline-flex"
                       >
+                        <!-- On a phone, a bin alone: with the word, the cell
+                             of a plugin with two kinds (mpd) no longer fitted
+                             the row. The word stays for a screen reader
+                             (`max-md:sr-only`), and the bin is hidden from it. -->
                         <Button
                           variant="outline" size="xs" data-plugin-uninstall
                           :class="p.privileged ? 'pointer-events-none' : ''"
                           :aria-describedby="p.privileged ? privilegedNoteId(p.name) : undefined"
                           :disabled="p.privileged"
                           @click="uninstallTarget = p.name"
-                        >{{ t('plugin_uninstall') }}</Button>
+                        >
+                          <!-- In a span: the icon component passes on its
+                               class only, not `aria-hidden` nor a data
+                               attribute. -->
+                          <span aria-hidden="true" class="inline-flex md:hidden" data-plugin-uninstall-icon><TrashIcon /></span>
+                          <span class="max-md:sr-only">{{ t('plugin_uninstall') }}</span>
+                        </Button>
                       </span>
                     </div>
                   </td>

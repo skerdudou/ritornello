@@ -51,6 +51,12 @@ const presets = computed(() => pageNumbers(page.value))
 
 const paginationVisible = computed(() => (count.value ?? 0) > 10)
 
+// The height of a full page of ten: five rows of tiles (`h-14`, `md:h-12`)
+// and the four `gap-2` between them: 5 × 3.5 + 4 × 0.5 = 19.5rem, and
+// 5 × 3 + 4 × 0.5 = 17rem from `md:`. Kept by every page once there are
+// several, so the card does not change height from one page to the next.
+const PAGE_ROWS_HEIGHT = 'min-h-[19.5rem] md:min-h-[17rem]'
+
 // Last non-empty page. A page k covers 10k+1..10k+10, so the last one that
 // holds something is `floor((count - 1) / 10)` — same bound as the wrap-around
 // of the core's `+10`, written there as `((count - 1) / 10) * 10`.
@@ -299,13 +305,17 @@ const dimmed = computed(() => unavailable('Select', props.state))
            their width and the scrollbar sits clear of them, in the margin.
            In pages mode the panels of a drag are packed at the top
            (`content-start`): a short last page keeps its rows together rather
-           than spreading them over the height of a full neighbour. -->
+           than spreading them over the height of a full neighbour. When there
+           are several pages, every page keeps the height of a full one (five
+           rows of tiles and their gaps, `PAGE_ROWS_HEIGHT`): turning to a short
+           last page no longer makes everything below the card jump. One page
+           alone keeps its own height, which never changes. -->
       <div
         ref="listFrame"
         :data-preset-list="listMode ? '' : undefined"
         :class="listMode
           ? 'relative -mr-4 max-h-[min(60vh,32rem)] overflow-y-auto p-1 pr-4'
-          : 'overflow-hidden'"
+          : ['overflow-hidden', paginationVisible ? PAGE_ROWS_HEIGHT : '']"
       >
         <div
           data-preset-track
