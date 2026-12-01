@@ -1048,6 +1048,12 @@ describe('ConfigView — plugin table', () => {
     const filesButton = files.get('[data-plugin-uninstall]')
     expectExplainedDisabled(filesButton)
     expect(filesButton.text()).toBe('Désinstaller')
+    // On a phone, a bin alone: the word is kept for a screen reader only. The
+    // owner's report: mpd's two kind icons and the word did not fit a row.
+    const icon = filesButton.get('[data-plugin-uninstall-icon]')
+    expect(icon.classes()).toContain('md:hidden')
+    expect(icon.attributes('aria-hidden')).toBe('true')
+    expect(filesButton.get('.max-md\\:sr-only').text()).toBe('Désinstaller')
     await filesButton.trigger('click')
     ;(filesButton.element as HTMLElement).click()
     await flushPromises()

@@ -138,9 +138,10 @@ const draggable = useDraggable<T>(root, {
   // a tap.
   fallbackTolerance: 3,
   // A finger must hold the handle still for 0.4 s before the row is grabbed;
-  // moving more than 5 px meanwhile cancels the grab. The handle refuses to
-  // scroll (`touch-none`), so without the hold a thumb landing on it to
-  // scroll the page moved a row instead. A mouse grabs at once.
+  // moving more than 5 px meanwhile cancels the grab, and the browser then
+  // scrolls the page from the handle as from anywhere else (`touch-pan-y`,
+  // see ReorderHandle.vue). Without the hold, a thumb landing on the handle
+  // to scroll the page moved a row instead. A mouse grabs at once.
   delay: 400,
   delayOnTouchOnly: true,
   touchStartThreshold: 5,

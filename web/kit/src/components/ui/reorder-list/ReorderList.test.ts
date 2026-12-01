@@ -84,7 +84,7 @@ describe('ReorderList', () => {
 
   it('a finger must hold the handle still for 0.4 s before a drag starts; a mouse needs no hold', () => {
     // Without the hold, a thumb that lands on the handle to scroll the page
-    // moved a row instead (the handle refuses to scroll: `touch-none`).
+    // moved a row instead; with it, a swipe from the handle scrolls the page.
     mountList()
     expect(opts).toMatchObject({ delay: 400, delayOnTouchOnly: true, touchStartThreshold: 5 })
   })
@@ -274,7 +274,9 @@ describe('ReorderHandle', () => {
     expect(span.hasAttribute('data-reorder-handle')).toBe(true)
     expect(span.getAttribute('aria-hidden')).toBe('true')
     expect(span.getAttribute('title')).toBe('Drag to reorder')
-    expect(span.classList).toContain('touch-none')
+    // A swipe from the handle scrolls the page (the hold keeps it from grabbing).
+    expect(span.classList).toContain('touch-pan-y')
+    expect(span.classList).not.toContain('touch-none')
     expect(span.classList).toContain('select-none')
     expect(span.classList).toContain('cursor-grab')
 

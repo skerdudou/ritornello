@@ -116,6 +116,26 @@ describe('PresetGrid', () => {
     expect(w.get('[data-preset-next]').attributes('disabled')).toBeDefined()
   })
 
+  it('with several pages, every page keeps the height of ten tiles; one page keeps its own', async () => {
+    // The owner's report: turning to a short last page shrank the card, and
+    // everything below it jumped. jsdom lays nothing out, so the reserve is
+    // read from the frame's classes.
+    const reserve = (w: ReturnType<typeof mounted>) => {
+      const frame = w.get('[data-preset-track]').element.parentElement!
+      return [...frame.classList].filter((c) => c.includes('min-h-'))
+    }
+    const w = mounted({ preset_count: 23 })
+    expect(reserve(w)).toEqual(['min-h-[19.5rem]', 'md:min-h-[17rem]'])
+    await w.get('[data-preset-next]').trigger('click')
+    await w.get('[data-preset-next]').trigger('click')
+    expect(w.get('[data-preset-window]').text()).toBe('21–23 of 23')
+    expect(reserve(w)).toEqual(['min-h-[19.5rem]', 'md:min-h-[17rem]'])
+    w.unmount()
+    // A single page never changes height: no reserve, no empty space under
+    // three stations.
+    expect(reserve(mounted({ preset_count: 3 }))).toEqual([])
+  })
+
   it('the page follows the playing preset, tenth included', async () => {
     // The trap of the new bound: 10 belongs to page 0, not to page 1.
     const w = mounted({ preset_count: 23, preset: 10 })
