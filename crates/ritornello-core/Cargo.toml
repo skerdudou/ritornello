@@ -52,7 +52,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tokio-util = { version = "0.7", features = ["io"] }
 # Same version as the `files` plugin, so as not to duplicate a branch in
 # Cargo.lock. Used to extract the cover embedded in the file being played.
-lofty = "0.25.1"
+lofty = "0.26.0"
 # Re-encoding of covers before pushing them onto a socket: a 20 MiB
 # `folder.jpg` becomes a thumbnail of a few tens of kilobytes, which divides
 # the memory peak of a publication by as much (see `cover::Rendition`).

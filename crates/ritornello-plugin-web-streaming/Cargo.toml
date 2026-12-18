@@ -50,7 +50,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 tar = "0.4"
 # Writes a single video's cover into its file (m4a, mp3, opus, ogg): the
 # same crate and version the files plugin and the core read covers with.
-lofty = "0.25.1"
+lofty = "0.26.0"
 
 [dev-dependencies]
 tempfile = "3"
