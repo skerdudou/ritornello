@@ -14,11 +14,9 @@ const press = async (w: ReturnType<typeof mounted>, key: string, opts: { shiftKe
   await handle.trigger('keydown', { key, ...opts })
 }
 
-// Pointer capture and ResizeObserver, which jsdom lacks, for both suites.
+// ResizeObserver, which jsdom lacks, for both suites. Pointer capture needs no
+// shim: jsdom implements it since 31.3.
 beforeAll(() => {
-  Element.prototype.setPointerCapture ??= () => {}
-  Element.prototype.releasePointerCapture ??= () => {}
-  Element.prototype.hasPointerCapture ??= () => true
   // jsdom does not provide ResizeObserver; reka-ui uses it to measure the
   // slider track at mount time (see ProgressBar.test.ts).
   globalThis.ResizeObserver ??= class {
@@ -344,8 +342,8 @@ describe('Volume — dragging', () => {
   it('a drag back to its starting value still sends it and lets go of the finger', async () => {
     // Review focus: reka emits no `valueCommit` when a drag ends on the value
     // it started from, so the release is also read from `pointerup`.
-    // `hasPointerCapture` is stubbed to true, so reka's own `pointerup` may
-    // emit a `valueCommit` too: `finish` is idempotent either way.
+    // reka's own `pointerup` ends the slide too, so it may emit a
+    // `valueCommit` as well: `finish` is idempotent either way.
     const w = mounted()
     await drag(w, 55)
     vi.advanceTimersByTime(50)

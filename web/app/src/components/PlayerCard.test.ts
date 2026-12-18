@@ -739,7 +739,7 @@ describe('PlayerCard', () => {
       // The overlay takes pointer capture on `pointerdown`; with capture held,
       // the browser retargets the following `click` to the overlay, so a press
       // starting on X would become a veil click and fail to close a zoomed
-      // cover. jsdom has no `setPointerCapture`: a spy stands in for it.
+      // cover. A spy stands in for `setPointerCapture`, to count the captures.
       const capture = vi.fn()
       const original = Object.getOwnPropertyDescriptor(Element.prototype, 'setPointerCapture')
       Object.defineProperty(Element.prototype, 'setPointerCapture', {
