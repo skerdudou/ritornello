@@ -98,11 +98,38 @@ export function readBumpMetadata(commitMessages) {
   return null
 }
 
+// --- Whether the analysis runs ------------------------------------------------
+//
+// The fast path settles a caret-compatible bump by queueing auto-merge, and
+// that settles it only if CI is green: auto-merge waits for the required
+// checks, so on a red CI it waits for ever. #189 (jsdom 31.3, two tests broken
+// by real pointer capture) sat there with auto-merge queued, no analysis and
+// no comment -- nothing said a human was needed. A compatible bump with a red
+// CI is therefore analysed like a refused one, and `why` tells the model the
+// fast path accepted it, rather than handing it an empty refusal reason.
+//
+// The conclusion must be `success` or `failure`; the resolve step stops on
+// anything else, so another value here is a wiring fault and throws.
+export function shouldAnalyse({ compatible, reasons, conclusion }) {
+  if (conclusion !== 'success' && conclusion !== 'failure') {
+    throw new Error(`CI conclusion must be success or failure, got ${JSON.stringify(conclusion)}`)
+  }
+  if (!compatible) return { analyse: true, why: reasons.join(' | ') }
+  if (conclusion === 'failure') {
+    return {
+      analyse: true,
+      why: 'it did not refuse it -- the caret rule found it compatible and queued auto-merge -- but CI is red, so auto-merge will never fire',
+    }
+  }
+  return { analyse: false, why: '' }
+}
+
 // --- Command line -----------------------------------------------------------
 //
 // `node read-bump-metadata.mjs <commits.json>`, where the file is a JSON array
-// of commit messages. Writes `unreadable=true`, or `summary=`, `reasons=`,
-// `compatible=` and `group=`, to GITHUB_OUTPUT.
+// of commit messages, with the CI conclusion in CONCLUSION. Writes
+// `unreadable=true`, or `summary=`, `reasons=`, `compatible=`, `group=`,
+// `analyse=` and `why=`, to GITHUB_OUTPUT.
 //
 // The caret rule is applied here rather than in the workflow so the two always
 // travel together: reading the bump and judging it are one question for the
@@ -121,11 +148,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       .map((u) => `${u.dependencyName} to ${u.newVersion} (${u.updateType.replace('version-update:semver-', '')})`)
       .join(', ')
     const verdict = classifyBump(read.updates)
+    const decision = shouldAnalyse({ ...verdict, conclusion: process.env.CONCLUSION })
 
     out(`summary=${summary}`)
     out(`reasons=${verdict.reasons.join(' | ')}`)
     out(`compatible=${verdict.compatible}`)
     out(`group=${read.group ?? ''}`)
+    out(`analyse=${decision.analyse}`)
+    out(`why=${decision.why}`)
 
     console.log(`Bump: ${summary}`)
     console.log(`Caret rule: ${verdict.compatible ? 'compatible' : verdict.reasons.join('; ')}`)

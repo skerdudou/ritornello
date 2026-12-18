@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readBumpMetadata } from './read-bump-metadata.mjs'
+import { readBumpMetadata, shouldAnalyse } from './read-bump-metadata.mjs'
 
 // The `updated-dependencies:` block below is byte-identical to the one in
 // commit e3fcd9e of this repository -- verified by comparison, not by memory.
@@ -120,4 +120,29 @@ test('CRLF line endings are read the same as LF', () => {
 test('a scoped npm name is accepted', () => {
   const scoped = `x\n\n---\nupdated-dependencies:\n- dependency-name: "@vitejs/plugin-vue"\n  dependency-version: 6.0.1\n  update-type: version-update:semver-minor\n...\n`
   assert.equal(readBumpMetadata([scoped]).updates[0].dependencyName, '@vitejs/plugin-vue')
+})
+
+// --- Whether the analysis runs ------------------------------------------------
+
+test('a refused bump is analysed, whatever CI says, with the refusal as the reason', () => {
+  for (const conclusion of ['success', 'failure']) {
+    const d = shouldAnalyse({ compatible: false, reasons: ['lofty: 0.25 -> 0.26', 'x'], conclusion })
+    assert.deepEqual(d, { analyse: true, why: 'lofty: 0.25 -> 0.26 | x' })
+  }
+})
+
+test('a compatible bump on a red CI is analysed: queued auto-merge will never fire (#189)', () => {
+  const d = shouldAnalyse({ compatible: true, reasons: [], conclusion: 'failure' })
+  assert.equal(d.analyse, true)
+  assert.match(d.why, /compatible.*CI is red/)
+})
+
+test('a compatible bump on a green CI is left to the fast path', () => {
+  assert.deepEqual(shouldAnalyse({ compatible: true, reasons: [], conclusion: 'success' }), { analyse: false, why: '' })
+})
+
+test('a conclusion that is neither success nor failure is a wiring fault, not a decision', () => {
+  for (const conclusion of [undefined, '', 'cancelled']) {
+    assert.throws(() => shouldAnalyse({ compatible: true, reasons: [], conclusion }), /success or failure/)
+  }
 })
