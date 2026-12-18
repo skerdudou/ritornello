@@ -2,17 +2,15 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import Slider from './Slider.vue'
 
-// jsdom has neither ResizeObserver (reka-ui's `useSize`) nor pointer capture
-// (reka-ui's pointerdown captures the pointer before starting a slide).
+// jsdom has no ResizeObserver (reka-ui's `useSize`). Pointer capture, which
+// reka-ui's pointerdown takes before starting a slide, is real since jsdom
+// 31.3: the slider is mounted attached, since it throws on a detached element.
 beforeAll(() => {
   vi.stubGlobal('ResizeObserver', class {
     observe() {}
     unobserve() {}
     disconnect() {}
   })
-  Element.prototype.setPointerCapture ??= () => {}
-  Element.prototype.hasPointerCapture ??= () => false
-  Element.prototype.releasePointerCapture ??= () => {}
 })
 
 let wrappers: { unmount: () => void }[] = []

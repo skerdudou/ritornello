@@ -47,13 +47,10 @@ class FakeEventSource {
   }
 }
 
-// HomeView always mounts the volume slider (reka-ui `Slider`): jsdom provides
-// neither ResizeObserver (measuring the track on mount) nor the pointer
-// capture methods it calls. Once for the whole file.
+// HomeView always mounts the volume slider (reka-ui `Slider`): jsdom does not
+// provide ResizeObserver (measuring the track on mount). Pointer capture needs
+// no shim: jsdom implements it since 31.3. Once for the whole file.
 beforeAll(() => {
-  Element.prototype.setPointerCapture ??= () => {}
-  Element.prototype.releasePointerCapture ??= () => {}
-  Element.prototype.hasPointerCapture ??= () => true
   globalThis.ResizeObserver ??= class {
     observe() {}
     unobserve() {}
