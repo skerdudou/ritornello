@@ -177,14 +177,22 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Fresh apt index
+        # The runner image ships a package index that can name a .deb the
+        # mirror has already replaced (libsndfile1 24.04.1 after 24.04.3
+        # landed, 2026-12-18): every cold install then 404s, and
+        # cache-apt-pkgs-action v1 swallows the error and SAVES AN EMPTY
+        # CACHE under the key, which every later run restores. A few seconds
+        # on a warm run; the price of never caching nothing.
+        run: sudo apt-get update
       - name: Test tools
         # ffmpeg: otherwise nine tests silently skip themselves (grep -rc
         # "ffmpeg missing" across the repo, excluding the e2e comment that
         # merely names the same failure mode). mpv: the core's test of mpv's
         # yt-dlp hook on a real mpv ("mpv missing") skips itself otherwise.
         # Cached by the action, keyed on the package list and `version`: a warm
-        # run restores the .debs and runs no `apt-get update`. Bump `version`
-        # to throw the cache away by hand.
+        # run restores the .debs and downloads none (the index refresh above
+        # still runs). Bump `version` to throw the cache away by hand.
         # Pinned by commit SHA, unlike the actions/* pinned by tag: this is a
         # third-party action that restores .debs and runs their install scripts.
         uses: awalsh128/cache-apt-pkgs-action@553a35bb8ebd9fcabcb1c9451aa4c98e1b4ca8a9 # v1.6.3
@@ -201,6 +209,11 @@ jobs:
           # Cached .debs get no Ubuntu security or point updates until this
           # is bumped: fine for test tooling.
           version: 2
+      - name: The cached tools really run
+        # An empty or broken restore must fail here, loudly, not surface as
+        # tests that skip themselves ("ffmpeg missing") or a web server that
+        # cannot start mpv. If this fails on a cache hit, bump `version:`.
+        run: mpv --version && ffmpeg -version
       - run: cargo build --workspace
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -230,6 +243,14 @@ jobs:
       - run: npm ci
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Fresh apt index
+        # The runner image ships a package index that can name a .deb the
+        # mirror has already replaced (libsndfile1 24.04.1 after 24.04.3
+        # landed, 2026-12-18): every cold install then 404s, and
+        # cache-apt-pkgs-action v1 swallows the error and SAVES AN EMPTY
+        # CACHE under the key, which every later run restores. A few seconds
+        # on a warm run; the price of never caching nothing.
+        run: sudo apt-get update
       - name: Audio player for the journeys
         # docs/development.md: the e2e tests really play through the radio plugin.
         # Cached like the rust job's ffmpeg: the mirrors, not the tests, were
@@ -249,6 +270,11 @@ jobs:
           # Cached .debs get no Ubuntu security or point updates until this
           # is bumped: fine for test tooling.
           version: 2
+      - name: The cached tools really run
+        # An empty or broken restore must fail here, loudly, not surface as
+        # tests that skip themselves ("ffmpeg missing") or a web server that
+        # cannot start mpv. If this fails on a cache hit, bump `version:`.
+        run: mpv --version && ffmpeg -version
       - name: Chromium system libraries
         # What `npx playwright install-deps chromium` would apt-install on
         # ubuntu-latest (24.04), read from nativeDeps.ts of @playwright/test
