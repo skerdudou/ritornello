@@ -24,6 +24,18 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+    ignore:
+      # v2 restores cached .debs without registering them with dpkg, so a
+      # postinst that asks dpkg for its own files -- python3-pycryptodome's
+      # `py3compile`, pulled in by mpv -- aborts with "cannot get content",
+      # and every WARM run of the rust and e2e jobs goes red. Measured on
+      # v2.0.0 (#189, #190) and again on v2.0.4 (#193, a rerun that hit
+      # the cache). A cold run passes, and GitHub evicts a cache unused for
+      # seven days, so weekly Dependabot runs hid it for two weeks after
+      # #183. Lift this only once a v2 release passes a rerun on a warm
+      # cache, not a first run.
+      - dependency-name: awalsh128/cache-apt-pkgs-action
+        update-types: ["version-update:semver-major"]
 
   # -- Rust -------------------------------------------------------------------
   # `directory: "/"` is the workspace root: the members are discovered from it

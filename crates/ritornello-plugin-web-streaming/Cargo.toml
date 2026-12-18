@@ -40,7 +40,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 # The plugin installs a yt-dlp no release of ours shipped: its signed list of
 # sums is checked with yt-dlp's own key (no gpgv on the device), and the
 # zipapp is unpacked here. Pure Rust, no compression format but deflate.
-pgp = { version = "0.21", default-features = false }
+pgp = { version = "0.22", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 sha2 = "0.11"
 # On armv7 the plugin installs its own node 22, published only as a tar.gz
