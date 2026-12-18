@@ -132,7 +132,7 @@ function stepConditions() {
 
 test('every step of the analysis path stands down when the refusal was already explained', () => {
   const gated = stepConditions().filter(
-    (s) => s.cond.includes("steps.bump.outputs.compatible != 'true'") && !s.name.startsWith('Skip a refusal already explained'),
+    (s) => s.cond.includes("steps.bump.outputs.analyse == 'true'") && !s.name.startsWith('Skip a refusal already explained'),
   )
   // Checkout, lay-out, analysis, tooling clear, tooling fetch, verdict.
   assert.equal(gated.length, 6, gated.map((s) => s.name).join('\n'))

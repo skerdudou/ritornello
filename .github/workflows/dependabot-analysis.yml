@@ -3,8 +3,9 @@ name: Dependabot analysis
 # **The second chance.** `dependabot-auto-merge.yml` judges a bump on the
 # component a caret pins and queues auto-merge when it is satisfied; that is
 # the fast path and it costs nothing. This workflow only ever sees what that
-# path refused, and asks a different question: has the upstream version
-# actually changed something we use?
+# path refused -- or accepted on a CI that then went red, where the queued
+# auto-merge can never fire -- and asks a different question: has the
+# upstream version actually changed something we use?
 #
 # Two properties of this repository make the shape what it is.
 #
@@ -333,7 +334,13 @@ jobs:
           auto="$(gh pr view "$number" --repo "$REPO" --json autoMergeRequest --jq 'if .autoMergeRequest then "queued" else "open" end')"
 
           [ "$state" = "OPEN" ] || stop "Pull request #$number is $state."
-          [ "$auto" != "queued" ] || stop "Auto-merge is already queued on #$number; the fast path settled it."
+          # Queued auto-merge settles a bump only on a green CI: on a red one
+          # it waits for checks that will never pass, and stopping here left
+          # #189 blocked with no word to anyone. `shouldAnalyse` in
+          # `read-bump-metadata.mjs` carries the same rule for the caret test.
+          if [ "$auto" = "queued" ] && [ "$conclusion" != "failure" ]; then
+            stop "Auto-merge is already queued on #$number; the fast path settled it."
+          fi
 
           {
             echo "number=$number"
@@ -382,6 +389,9 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           NUMBER: ${{ steps.pr.outputs.number }}
+          # Read by `shouldAnalyse`: a compatible bump is still analysed on a
+          # red CI, since the auto-merge the fast path queued cannot fire.
+          CONCLUSION: ${{ steps.pr.outputs.conclusion }}
         run: |
           set -euo pipefail
           # `--jq` applies once per page and `--paginate` would emit one
@@ -427,7 +437,7 @@ jobs:
         # steps has run yet. A failed lookup reads as "not seen" -- paying for
         # one analysis too many is the safe direction, silence is not.
         id: memo
-        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.compatible != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.analyse == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -457,7 +467,7 @@ jobs:
           fi
 
       - name: Check out the pull request head into pr/, read-only by convention
-        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.compatible != 'true' && steps.memo.outputs.seen != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.analyse == 'true' && steps.memo.outputs.seen != 'true'
         uses: actions/checkout@v7
         with:
           ref: ${{ steps.pr.outputs.head_sha }}
@@ -474,7 +484,7 @@ jobs:
         # next to a token.
 
       - name: Lay out what the analysis reads
-        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.compatible != 'true' && steps.memo.outputs.seen != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.analyse == 'true' && steps.memo.outputs.seen != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -617,7 +627,7 @@ jobs:
           fi
 
       - name: Analyse the bump against our code
-        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.compatible != 'true' && steps.memo.outputs.seen != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.analyse == 'true' && steps.memo.outputs.seen != 'true'
         # No bound anywhere else in this job would stop a hung analysis: the
         # job default is GitHub's 6-hour cap, and `cancel-in-progress: false`
         # on the workflow's `concurrency:` means a hung run holds its
@@ -854,7 +864,7 @@ jobs:
 
             - Pull request #${{ steps.pr.outputs.number }} in ${{ github.repository }}
             - Dependencies moved: ${{ steps.bump.outputs.summary }}
-            - Why the fast path refused it: ${{ steps.bump.outputs.reasons }}
+            - Why the fast path refused it: ${{ steps.bump.outputs.why }}
             - CI on this head concluded: ${{ steps.pr.outputs.conclusion }}
             - `pr-diff.txt` — the bump diff
             - `ci-failure.txt` — the failing jobs; empty when CI is green, and also empty
@@ -953,7 +963,7 @@ jobs:
           steps.pr.outputs.skip != 'true'
           && steps.state.outputs.round == '1'
           && steps.bump.outputs.unreadable != 'true'
-          && steps.bump.outputs.compatible != 'true'
+          && steps.bump.outputs.analyse == 'true'
           && steps.memo.outputs.seen != 'true'
         run: rm -rf tools
       - name: Fetch this job's own tooling, AFTER the analysis has finished
@@ -990,7 +1000,7 @@ jobs:
           steps.pr.outputs.skip != 'true'
           && steps.state.outputs.round == '1'
           && steps.bump.outputs.unreadable != 'true'
-          && steps.bump.outputs.compatible != 'true'
+          && steps.bump.outputs.analyse == 'true'
           && steps.memo.outputs.seen != 'true'
         uses: actions/checkout@v7
         with:
@@ -1003,7 +1013,7 @@ jobs:
 
       - name: Read the verdict, and act on none of it yet
         id: verdict
-        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.compatible != 'true' && steps.memo.outputs.seen != 'true'
+        if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.bump.outputs.unreadable != 'true' && steps.bump.outputs.analyse == 'true' && steps.memo.outputs.seen != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
@@ -1542,11 +1552,11 @@ jobs:
       - name: Say why the merge is waiting
         # Gated on `read-it` and not on `!= 'merge'`, which is the same test
         # only when the verdict step actually ran. It does not always run:
-        # an unreadable bump, or one the caret rule already found
-        # compatible, skips it, and `decision` is then the empty string --
-        # which `!= 'merge'` would satisfy, making this step state that the
-        # analysis asked for a human when no analysis happened at all, and
-        # point at a comment that for a compatible bump does not exist.
+        # an unreadable bump, or a compatible one on a green CI, skips it,
+        # and `decision` is then the empty string -- which `!= 'merge'` would
+        # satisfy, making this step state that the analysis asked for a human
+        # when no analysis happened at all, and point at a comment that for
+        # such a bump does not exist.
         # A refusal path must not narrate a reasoning it never produced.
         if: steps.pr.outputs.skip != 'true' && steps.state.outputs.round == '1' && steps.verdict.outputs.decision == 'read-it'
         env:
