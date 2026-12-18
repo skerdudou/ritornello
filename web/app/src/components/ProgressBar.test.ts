@@ -1,11 +1,27 @@
 import { Slider } from '@ritornello/ui'
 import { flushPromises, mount } from '@vue/test-utils'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { firePointer } from '../testing/pointer'
 import ProgressBar from './ProgressBar.vue'
 
-const mounted = (props: Record<string, unknown>) =>
-  mount(ProgressBar, { props: { position: 87, duration: 254, seekable: false, step: 10, ...props } })
+// Attached to the document: reka-ui captures the pointer on `pointerdown`, and
+// since jsdom 31.3 `setPointerCapture` is real and throws `InvalidStateError`
+// on an element that is not connected — the gesture then never reaches
+// `seek`. Unmounted after each test so no bar outlives the test that made it.
+let wrappers: { unmount: () => void }[] = []
+afterEach(() => {
+  wrappers.forEach((w) => w.unmount())
+  wrappers = []
+})
+
+const mounted = (props: Record<string, unknown>) => {
+  const w = mount(ProgressBar, {
+    props: { position: 87, duration: 254, seekable: false, step: 10, ...props },
+    attachTo: document.body,
+  })
+  wrappers.push(w)
+  return w
+}
 
 describe('ProgressBar', () => {
   it('shows the position and the duration', () => {
@@ -66,12 +82,7 @@ describe('ProgressBar', () => {
     expect(track.compareDocumentPosition(durations) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
-  // reka-ui captures the pointer during the drag; jsdom does not implement
-  // that API. Three shims, for the duration of the file.
   beforeAll(() => {
-    Element.prototype.setPointerCapture ??= () => {}
-    Element.prototype.releasePointerCapture ??= () => {}
-    Element.prototype.hasPointerCapture ??= () => true
     // jsdom does not provide ResizeObserver; reka-ui uses it to measure the
     // slider track at mount time (see web/kit/src/index.test.ts).
     globalThis.ResizeObserver ??= class {
