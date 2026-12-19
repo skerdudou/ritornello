@@ -406,9 +406,12 @@ impl WebStreamingSource {
                 // live). A video that plays and that list no longer holds
                 // has no number: it keeps playing and none is declared, as
                 // for a row gone while playing, rather than one naming
-                // another video. With no list readable, mpv's place in the
-                // list that plays; armed and not found, the row's first video.
+                // another video; its own name is declared, since the core
+                // keeps a name left undeclared, and it would be the previous
+                // video's. With no list readable, mpv's place in the list
+                // that plays; armed and not found, the row's first video.
                 let here = self.playing.as_ref().filter(|p| p.key == followed.key);
+                let mut dropped = None;
                 let place = match entry.kind {
                     Kind::Video => Some((0, entry.title.clone())),
                     Kind::Playlist => {
@@ -419,7 +422,11 @@ impl WebStreamingSource {
                         let videos = videos.unwrap_or_default();
                         match (found, here) {
                             (Some(Some(o)), _) => Some((o, list_video_name(&entry.title, videos.get(o), o))),
-                            (Some(None), Some(_)) => None,
+                            (Some(None), Some(Playing { list, at, .. })) => {
+                                let list = list.as_deref().unwrap_or_default();
+                                dropped = Some(list_video_name(&entry.title, list.get(*at), *at));
+                                None
+                            }
                             (None, Some(Playing { list: Some(list), at, .. })) => {
                                 Some((*at, list_video_name(&entry.title, list.get(*at), *at)))
                             }
@@ -430,10 +437,14 @@ impl WebStreamingSource {
                 if let Some(p) = self.playing.as_mut().filter(|p| p.key == followed.key) {
                     (p.first, p.len, p.title) = (span.first, span.len, entry.title.clone());
                 }
-                if let Some((offset, name)) = place {
-                    let n = declared(span.first, span.len, offset);
-                    self.set_preset(n);
-                    notice = notice.preset(n).preset_name(name);
+                match (place, dropped) {
+                    (Some((offset, name)), _) => {
+                        let n = declared(span.first, span.len, offset);
+                        self.set_preset(n);
+                        notice = notice.preset(n).preset_name(name);
+                    }
+                    (None, Some(name)) => notice = notice.preset_name(name),
+                    (None, None) => {}
                 }
             }
             None if self.is_playing() => {}
@@ -882,13 +893,14 @@ impl SourcePlugin for WebStreamingSource {
         // may have moved this video in its range (live ranges): its place in
         // the list as last read, mpv's when no list is readable. A video that
         // list no longer holds plays on with no number declared, rather than
-        // one naming another video.
+        // one naming another video, under its own name (the core keeps a
+        // name left undeclared: it would be the previous video's).
         let place = offset_in_cache(&self.data, &key, &v.identity()).unwrap_or(Some(i));
         self.followed = Some(Followed { key, video: Some(v.identity()) });
         self.look_for_cover(v.identity(), v.thumbnail_jpg.clone(), None);
         let outcome = SourceOutcome::new(SourceAction::Noop).plays_at(video_identity(&v.identity()), url);
         let Some(i) = place else {
-            return outcome.status_text(list_title(&v, i));
+            return outcome.preset_name(list_video_name(&title, Some(&v), i)).status_text(list_title(&v, i));
         };
         let number = declared(first, len, i);
         self.set_preset(number);

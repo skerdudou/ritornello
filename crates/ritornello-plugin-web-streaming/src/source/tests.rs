@@ -1587,7 +1587,10 @@ async fn playing_b_then_the_list_drops_it() -> (tempfile::TempDir, WebStreamingS
 async fn a_playing_video_the_refresh_dropped_plays_on_with_no_number() {
     let (dir, source, n) = playing_b_then_the_list_drops_it().await;
     assert_eq!(n.preset_count, Some(3), "video 1, the list's one number, video 3");
-    assert_eq!((n.preset, n.preset_name.as_deref()), (None, None), "no number names another video");
+    // The core keeps a number left undeclared: none is made up, and the
+    // name is the one of what plays, never another video's.
+    assert_eq!(n.preset, None, "no number names another video");
+    assert_eq!(n.preset_name.as_deref(), Some("B"), "its own name");
     assert!(n.identity.is_none() && n.play_request.is_none(), "it keeps playing");
     assert_eq!(source.preset, 3, "nothing moved");
     assert_eq!(state::load(dir.path()), Some(3), "nothing persisted");
@@ -1604,6 +1607,7 @@ async fn after_the_drop_mpv_moving_to_a_video_still_listed_declares_its_new_numb
     // Back to A, which the list dropped too: it plays, with no number.
     let t = source.player_track(0).await;
     assert_eq!(t.identity, playing("aaaaaaaaaaa"));
-    assert_eq!((t.preset, t.preset_name.as_deref()), (None, None));
+    assert_eq!(t.preset, None, "no number");
+    assert_eq!(t.preset_name.as_deref(), Some("A"), "its own name, not C's kept by the core");
     assert_eq!(source.preset, 2, "nothing moved");
 }
