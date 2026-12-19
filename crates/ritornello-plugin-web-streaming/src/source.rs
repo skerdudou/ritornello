@@ -192,11 +192,15 @@ struct Refused {
     key: &'static str,
     /// The playlist whose cache is worth refreshing: its key and address.
     refresh: Option<(String, String)>,
+    /// Set when only this number is refused, being past the videos its list
+    /// holds now (fewer than the count it was laid out with): how many it
+    /// holds. Any other refusal holds for every number of the row.
+    holds: Option<usize>,
 }
 
 impl Refused {
     fn plain(key: &'static str) -> Self {
-        Self { key, refresh: None }
+        Self { key, refresh: None, holds: None }
     }
 }
 
@@ -271,6 +275,10 @@ pub struct WebStreamingSource {
     /// The covers found, from their background search to `poll_notification`.
     cover_tx: mpsc::UnboundedSender<(String, PathBuf)>,
     cover_rx: mpsc::UnboundedReceiver<(String, PathBuf)>,
+    /// The `plan` calls made, each a read of a list's cache: what a test
+    /// bounds a walk over a refused range by.
+    #[cfg(test)]
+    plans: std::sync::atomic::AtomicUsize,
 }
 
 /// What `poll_notification` woke up for.
@@ -315,6 +323,8 @@ impl WebStreamingSource {
             covering: InFlight::default(),
             cover_tx,
             cover_rx,
+            #[cfg(test)]
+            plans: Default::default(),
         }
     }
 
@@ -457,6 +467,8 @@ impl WebStreamingSource {
 
     /// Whether number `n` can play right now, without doing anything.
     fn plan(&self, entries: &Entries, layout: &Layout, n: u8) -> Result<Plan, Refused> {
+        #[cfg(test)]
+        self.plans.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (i, offset) = layout.locate(n).ok_or(Refused::plain("empty_preset"))?;
         let entry = &entries.entry[i];
         if !self.tool.installed() {
@@ -474,15 +486,15 @@ impl WebStreamingSource {
                 let refresh = Some(list.clone());
                 let cached = ListCache::new(&self.data)
                     .load(&list.0)
-                    .ok_or(Refused { key: "list_not_cached", refresh: refresh.clone() })?;
+                    .ok_or(Refused { key: "list_not_cached", refresh: refresh.clone(), holds: None })?;
                 let videos = playable(cached);
                 if videos.is_empty() {
-                    return Err(Refused { key: "list_empty", refresh });
+                    return Err(Refused { key: "list_empty", refresh, holds: None });
                 }
                 // The range was laid out from the count as last read: the
                 // list may hold fewer videos now.
                 if offset >= videos.len() {
-                    return Err(Refused::plain("empty_preset"));
+                    return Err(Refused { holds: Some(videos.len()), ..Refused::plain("empty_preset") });
                 }
                 let span = layout.span(i).expect("a located row is laid out");
                 // Checked before anything is written.
@@ -614,9 +626,9 @@ impl WebStreamingSource {
     /// moves the armed number without playing. Inside the range of the list
     /// that plays, mpv moves in its own list; at its first or last video the
     /// number before or after it plays. A number that cannot play is stepped
-    /// over, in the same direction, at most once round the numbers (wrapping
-    /// over `1..=last`); if none can play, nothing moves and the first
-    /// refusal is said.
+    /// over, in the same direction (wrapping over `1..=last`), with the rest
+    /// of its row when the refusal is the row's; if none can play, nothing
+    /// moves and the first refusal is said.
     async fn step(&mut self, forward: bool) -> SourceOutcome {
         if let Some(Playing { list: Some(list), at, len, .. }) = &self.playing {
             // The last numbered video is the range's, or the list's when it
@@ -631,11 +643,15 @@ impl WebStreamingSource {
         let count = layout.last_number();
         let mut from = self.preset;
         let mut first_refusal: Option<&'static str> = None;
-        // At most one attempt per number. The bound is the numbers', not
-        // "back at the current one": that number may be past the last one
-        // (rows deleted on the admin page), and a walk that waits to meet it
+        // A refused row is jumped over whole (each attempt reads its list's
+        // cache, and a range may hold 254 numbers), so a row costs at most two
+        // attempts (a whole-row refusal, or past-the-end then its last
+        // video). The bound is that, not "back at the current one": that
+        // number may be past the last one (rows deleted on the admin page) or
+        // jumped over inside a refused row, and a walk that waits to meet it
         // would circle forever without an `await`.
-        for _ in 0..count {
+        let bound = (count as usize).min(2 * layout.spans().len() + 1);
+        for _ in 0..bound {
             let n = match forward {
                 true if from >= count => 1,
                 true => from + 1,
@@ -655,7 +671,17 @@ impl WebStreamingSource {
                         self.start_refresh(list);
                     }
                     first_refusal.get_or_insert(r.key);
-                    from = n;
+                    from = match layout.locate(n).and_then(|(i, _)| layout.span(i)) {
+                        // Forward: the row's last number, whatever the refusal.
+                        Some(s) if forward => s.first + (s.len - 1),
+                        // Backward past what a shrunk list holds: its last
+                        // video is next.
+                        Some(s) => match r.holds {
+                            Some(holds) => s.first + holds as u8,
+                            None => s.first,
+                        },
+                        None => n,
+                    };
                 }
             }
         }

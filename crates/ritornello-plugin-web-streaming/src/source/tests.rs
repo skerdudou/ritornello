@@ -1392,3 +1392,92 @@ async fn a_video_past_the_cap_plays_but_declares_the_last_number_of_the_range() 
     assert_eq!(o.preset, Some(255));
     assert_eq!(o.identity, playing("zzzzzzzzzzz"));
 }
+
+// ---- review round 1: stepping over a range, following a list's video --------
+
+/// A video (1), a playlist read with 200 videos (2..=201), a video (202).
+fn long_list_table() -> Vec<Entry> {
+    vec![
+        video_entry(1),
+        Entry { count: Some(200), ..list_entry(2) },
+        Entry { url: watch("zzzzzzzzzzz"), title: "Last".into(), ..video_entry(3) },
+    ]
+}
+
+/// The `plan` calls since the last look: each one reads a list's cache.
+fn plans(source: &WebStreamingSource) -> usize {
+    source.plans.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
+#[tokio::test]
+async fn stepping_over_a_refused_range_tries_it_once_not_once_per_number() {
+    let mut f = Fixture::new(long_list_table());
+    // Read with 200 videos, none of which can play now.
+    let gone: Vec<Video> = (0..200).map(|i| vid(&format!("v{i:010}"), "Gone", false)).collect();
+    f.cache("PLx", &gone);
+    f.source.select(1).await;
+    plans(&f.source);
+    let o = f.source.next().await;
+    assert_eq!(o.preset, Some(202));
+    assert!(plans(&f.source) <= 2, "the row was refused as a whole");
+    let o = f.source.prev().await;
+    assert_eq!(o.preset, Some(1));
+    assert!(plans(&f.source) <= 2);
+}
+
+#[tokio::test]
+async fn stepping_back_into_a_shrunk_range_lands_on_its_last_video() {
+    // Read with 200 videos, holding 3 now: numbers 5..=201 cannot play.
+    let mut f = Fixture::new(long_list_table());
+    f.cache("PLx", &three_videos());
+    f.source.select(202).await;
+    plans(&f.source);
+    let o = f.source.prev().await;
+    assert_eq!((o.preset, o.identity), (Some(4), playing("ccccccccccc")));
+    assert_eq!(o.action, m3u_play(&f, 2));
+    assert!(plans(&f.source) <= 2, "one refusal, then the last number that exists");
+    // Forward from the list's last video: past the shrunk end, to the next row.
+    let o = f.source.next().await;
+    assert_eq!(o.preset, Some(202));
+    assert!(plans(&f.source) <= 2);
+}
+
+/// The rows of `ranged_table`, reordered: the list first (1..=3), then the
+/// two videos (4, 5).
+fn ranged_reordered() -> Vec<Entry> {
+    let t = ranged_table();
+    vec![
+        Entry { preset: 1, ..t[1].clone() },
+        Entry { preset: 2, ..t[0].clone() },
+        Entry { preset: 3, ..t[2].clone() },
+    ]
+}
+
+#[tokio::test]
+async fn a_reorder_follows_the_video_of_the_list_that_plays() {
+    let (dir, mut source, table, tx) = saved_source(ranged_table());
+    ListCache::new(dir.path()).store("PLx", &three_videos()).unwrap();
+    source.select(3).await; // B, the list's 2nd video
+    table.write().await.entry = ranged_reordered();
+    tx.send(()).unwrap();
+    let n = source.poll_notification().await.unwrap();
+    assert_eq!((n.preset, n.preset_name.as_deref()), (Some(2), Some("B")));
+    assert_eq!(state::load(dir.path()), Some(2));
+    // mpv's place in the list is still B's: next is its own move.
+    assert_eq!(source.next().await.action, SourceAction::PlayerNext);
+}
+
+#[tokio::test]
+async fn a_reorder_follows_the_armed_video_of_a_list() {
+    let (dir, mut source, table, tx) = saved_source(ranged_table());
+    ListCache::new(dir.path()).store("PLx", &three_videos()).unwrap();
+    source.select(3).await;
+    source.stop().await; // armed on B
+    table.write().await.entry = ranged_reordered();
+    tx.send(()).unwrap();
+    let n = source.poll_notification().await.unwrap();
+    assert_eq!((n.preset, n.preset_name.as_deref()), (Some(2), Some("B")));
+    assert_eq!(state::load(dir.path()), Some(2));
+    let o = source.play().await;
+    assert_eq!(o.identity, playing("bbbbbbbbbbb"));
+}
