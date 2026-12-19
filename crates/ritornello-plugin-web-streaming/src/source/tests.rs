@@ -1570,3 +1570,40 @@ async fn a_failed_refresh_changes_no_count() {
     assert_eq!(ListCache::new(dir.path()).load("PLx"), Some(three_videos()));
     assert!(tokio::time::timeout(Duration::from_millis(300), source.poll_notification()).await.is_err(), "no tick");
 }
+
+/// B plays as number 3; a refresh reads the list with C only: A and B are
+/// gone, the range shrinks to one number.
+async fn playing_b_then_the_list_drops_it() -> (tempfile::TempDir, WebStreamingSource, Notification) {
+    let (dir, mut source, _table) = ranged_with_store();
+    let answer = playlist_answer(dir.path(), &[("ccccccccccc", "C")]);
+    install_tool(dir.path(), &format!("cat '{}'", answer.display()));
+    assert_eq!(source.select(3).await.preset, Some(3));
+    settle(&source).await;
+    let n = notice_within_5s(&mut source).await.unwrap();
+    (dir, source, n)
+}
+
+#[tokio::test]
+async fn a_playing_video_the_refresh_dropped_plays_on_with_no_number() {
+    let (dir, source, n) = playing_b_then_the_list_drops_it().await;
+    assert_eq!(n.preset_count, Some(3), "video 1, the list's one number, video 3");
+    assert_eq!((n.preset, n.preset_name.as_deref()), (None, None), "no number names another video");
+    assert!(n.identity.is_none() && n.play_request.is_none(), "it keeps playing");
+    assert_eq!(source.preset, 3, "nothing moved");
+    assert_eq!(state::load(dir.path()), Some(3), "nothing persisted");
+}
+
+#[tokio::test]
+async fn after_the_drop_mpv_moving_to_a_video_still_listed_declares_its_new_number() {
+    let (_dir, mut source, _n) = playing_b_then_the_list_drops_it().await;
+    // mpv walks on in the m3u it was given (A, B, C): C is the list's only
+    // video now, number 2.
+    let t = source.player_track(2).await;
+    assert_eq!((t.preset, t.preset_name.as_deref()), (Some(2), Some("C")));
+    assert_eq!(t.identity, playing("ccccccccccc"));
+    // Back to A, which the list dropped too: it plays, with no number.
+    let t = source.player_track(0).await;
+    assert_eq!(t.identity, playing("aaaaaaaaaaa"));
+    assert_eq!((t.preset, t.preset_name.as_deref()), (None, None));
+    assert_eq!(source.preset, 2, "nothing moved");
+}

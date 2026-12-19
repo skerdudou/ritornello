@@ -150,9 +150,12 @@ fn cached_playable(data: &Path, entry: &Entry) -> Option<Vec<Video>> {
 /// Where the video `identity` sits in the playable list of the playlist row
 /// known by `key`, as last read: what its number is counted from once a
 /// refresh moved it (the m3u mpv plays was written from an older read).
-fn offset_in_cache(data: &Path, key: &EntryKey, identity: &str) -> Option<usize> {
+/// `None` when no list can be read; `Some(None)` when the list as last read
+/// no longer holds that video: it has no number. A video listed twice takes
+/// its first place.
+fn offset_in_cache(data: &Path, key: &EntryKey, identity: &str) -> Option<Option<usize>> {
     let cache_key = parse_link(&key.0).ok()?.cache_key()?;
-    playable(ListCache::new(data).load(&cache_key)?).iter().position(|v| v.identity() == identity)
+    Some(playable(ListCache::new(data).load(&cache_key)?).iter().position(|v| v.identity() == identity))
 }
 
 /// The name of the video at `offset` of the list titled `title`: its own
@@ -400,30 +403,38 @@ impl WebStreamingSource {
                 let span = *layout.span(i).expect("every row is laid out");
                 // Where in the row: the followed video's place in the list as
                 // last read (a refresh may have moved it: the ranges are
-                // live), else mpv's place in the list that plays, else the
-                // row's first video.
+                // live). A video that plays and that list no longer holds
+                // has no number: it keeps playing and none is declared, as
+                // for a row gone while playing, rather than one naming
+                // another video. With no list readable, mpv's place in the
+                // list that plays; armed and not found, the row's first video.
                 let here = self.playing.as_ref().filter(|p| p.key == followed.key);
-                let (offset, name) = match entry.kind {
-                    Kind::Video => (0, entry.title.clone()),
+                let place = match entry.kind {
+                    Kind::Video => Some((0, entry.title.clone())),
                     Kind::Playlist => {
-                        let videos = cached_playable(&self.data, entry).unwrap_or_default();
-                        let found =
-                            followed.video.as_ref().and_then(|id| videos.iter().position(|v| &v.identity() == id));
+                        let videos = cached_playable(&self.data, entry);
+                        let found = videos.as_ref().map(|videos| {
+                            followed.video.as_ref().and_then(|id| videos.iter().position(|v| &v.identity() == id))
+                        });
+                        let videos = videos.unwrap_or_default();
                         match (found, here) {
-                            (Some(o), _) => (o, list_video_name(&entry.title, videos.get(o), o)),
+                            (Some(Some(o)), _) => Some((o, list_video_name(&entry.title, videos.get(o), o))),
+                            (Some(None), Some(_)) => None,
                             (None, Some(Playing { list: Some(list), at, .. })) => {
-                                (*at, list_video_name(&entry.title, list.get(*at), *at))
+                                Some((*at, list_video_name(&entry.title, list.get(*at), *at)))
                             }
-                            (None, _) => (0, list_video_name(&entry.title, videos.first(), 0)),
+                            (_, _) => Some((0, list_video_name(&entry.title, videos.first(), 0))),
                         }
                     }
                 };
-                let n = declared(span.first, span.len, offset);
                 if let Some(p) = self.playing.as_mut().filter(|p| p.key == followed.key) {
                     (p.first, p.len, p.title) = (span.first, span.len, entry.title.clone());
                 }
-                self.set_preset(n);
-                notice = notice.preset(n).preset_name(name);
+                if let Some((offset, name)) = place {
+                    let n = declared(span.first, span.len, offset);
+                    self.set_preset(n);
+                    notice = notice.preset(n).preset_name(name);
+                }
             }
             None if self.is_playing() => {}
             None => {
@@ -869,17 +880,19 @@ impl SourcePlugin for WebStreamingSource {
         };
         // The m3u was written from the list as read then; a refresh since
         // may have moved this video in its range (live ranges): its place in
-        // the list as last read, else mpv's.
-        let i = offset_in_cache(&self.data, &key, &v.identity()).unwrap_or(i);
-        let number = declared(first, len, i);
-        self.set_preset(number);
+        // the list as last read, mpv's when no list is readable. A video that
+        // list no longer holds plays on with no number declared, rather than
+        // one naming another video.
+        let place = offset_in_cache(&self.data, &key, &v.identity()).unwrap_or(Some(i));
         self.followed = Some(Followed { key, video: Some(v.identity()) });
         self.look_for_cover(v.identity(), v.thumbnail_jpg.clone(), None);
-        SourceOutcome::new(SourceAction::Noop)
-            .plays_at(video_identity(&v.identity()), url)
-            .preset(number)
-            .preset_name(list_video_name(&title, Some(&v), i))
-            .status_text(list_title(&v, i))
+        let outcome = SourceOutcome::new(SourceAction::Noop).plays_at(video_identity(&v.identity()), url);
+        let Some(i) = place else {
+            return outcome.status_text(list_title(&v, i));
+        };
+        let number = declared(first, len, i);
+        self.set_preset(number);
+        outcome.preset(number).preset_name(list_video_name(&title, Some(&v), i)).status_text(list_title(&v, i))
     }
 
     async fn list_presets(&mut self) -> Vec<Preset> {
