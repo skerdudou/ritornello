@@ -6,23 +6,22 @@ beta updates from the page once "Offer prereleases" is ticked.
      or when the bootstrap PROTOCOL_VERSION or a contract major moved (wire
      break: install the core and every plugin together). -->
 
-**Ritornello 0.3.0-beta.6 — the right title on a slow share, a louder lock chime, MPD clients in steps of 5, and the kind of a switched-off plugin.**
+**Ritornello 0.3.0-beta.7 — a sleep timer to the second, and web streaming playlists whose every video has a number.**
 
 **Before rolling back generic-input to 0.2.0**, remove the lock key's binding:
 the old binary would otherwise ignore every key of the remote. A rollback of
 the core to 0.2.0 forgets the alarms: note them first.
 
-## What's new since 0.3.0-beta.5
+## What's new since 0.3.0-beta.6
 
-- **Files on a network share** — after "next" then "previous" on a slow share, the screen no longer shows the other track's title and cover; the enlarged cover falls back to the thumbnail when the full size cannot be read.
-- **Lock chime** — louder at every level; level 2, the default, now sounds as level 4 did.
-- **MPD clients (M.A.L.P.)** — volume moves in steps of 5; the speaker icon mutes and restores the volume; covers show up for album tracks.
-- **Plugins page** — a switched-off plugin shows its version, and its kind once the plugin is from this release.
-- **Presets** — swiped pages are as far apart as the columns, a short last page keeps its rows at the top, and the list's scrollbar sits in the margin.
-- **Other** — alarm volume in steps of 5; equalizer bands packed together on a wide screen; web streaming can clear its last playback failure.
+- **Sleep timer** — the countdown follows the device's clock, not the phone's (a 2-minute timer no longer reads 2:23); 0 minutes is accepted ("end of track" when less than a minute is left); the keys are 5, 15, 30, 45 and 60 min.
+- **Web streaming playlists** — a playlist stays one row of the configuration but takes one number per playable video (the page shows "2–13"); pick a video by its number, next and previous go from video to video, then to the next row; moving the row moves its numbers.
+- The range follows the playlist on YouTube: each play re-reads it, and the rows after it renumber.
+- Up to 255 numbers; a playlist too long to fit keeps its last videos without a number of their own (they still play in sequence).
+- **Remote** — a +10 sequence that would go past 255 selects nothing.
+- **On a phone** — a swipe that starts on a reorder handle scrolls the list; preset pages keep their height; a bin icon uninstalls a plugin.
 
-Not yet verified on a real device: everything above, the share fix in
-particular, and the MPD changes with a real M.A.L.P.
+Not yet verified on a real device: everything above.
 
 ## What's new since 0.2.0
 
@@ -32,9 +31,10 @@ particular, and the MPD changes with a real M.A.L.P.
 - **MCE remote preset** — Clear is the lock key; red and green toggle random and repeat; Video, Audio and TV pick the cd, files and radio sources.
 - **On a phone** — every page fits a 412 px screen; reorder lists by finger with the ⠿ handle.
 - Presets as a scrolling list or swiped pages; pinch, pan and double tap on the enlarged cover; volume in steps of 5, heard while dragging.
-- **Sleep timer & alarms** — a sleep timer beside the standby key (immediate, fade, end of track), with a typed duration and +15 min.
+- **Sleep timer & alarms** — a sleep timer beside the standby key (immediate, fade, end of track), with a typed duration (0 to 600 min), +15 min, and a countdown on the device's clock.
 - Phone-style alarms on the config page: time, days, source, volume, optional "turn off after"; the console shows the timer and the next alarm.
 - **Web streaming** — links are added from a dialog and progress in the list; every change is saved at once (no Save button).
+- A playlist takes one number per video (up to 255 numbers in all), and its range follows the playlist on the site.
 - Keep part of a single video (cut times to the millisecond, needs ffmpeg).
 - The square album art of an album track; a playlist can take the folder's `cover.jpg` alone.
 - Downloaded tracks are tagged with the site's own title, author and description.
@@ -45,7 +45,7 @@ particular, and the MPD changes with a real M.A.L.P.
 
 Never tried on the Pi: the equalizer, the remote lock and its chime, the sleep
 timer and alarms, the phone pages on a real phone, the web streaming add
-dialog, the embedded-cover and slow-share fixes, the MPD changes (see
+dialog and its playlist numbers, the embedded-cover and slow-share fixes, the MPD changes (see
 docs/installation.md, "What has not been verified").
 
 ## What this release carries
