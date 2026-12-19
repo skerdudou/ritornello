@@ -742,14 +742,29 @@ impl WebStreamingSource {
     }
 }
 
+/// What a refresh of a playlist read.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refreshed {
+    /// How many of its videos can play (`ytdlp::playable_count`).
+    pub count: usize,
+    /// Whether the playable videos differ from the cache it replaced, in
+    /// identity, order or title: the names per number moved, even when the
+    /// count did not.
+    pub renamed: bool,
+}
+
 /// Re-reads the playlist at `url` with the tool and replaces the cache under
-/// `key`; answers how many of its videos can play (`ytdlp::playable_count`).
-/// Any failure leaves the old cache untouched.
-pub async fn refresh_list(data: &Path, key: &str, url: &str, deadline: Duration) -> Result<usize> {
+/// `key`. Any failure leaves the old cache untouched.
+pub async fn refresh_list(data: &Path, key: &str, url: &str, deadline: Duration) -> Result<Refreshed> {
     let probe = Ytdlp::new(data).probe(url, deadline).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     anyhow::ensure!(probe.kind == Kind::Playlist, "{url} did not answer with a playlist");
-    ListCache::new(data).store(key, &probe.entries)?;
-    Ok(playable_count(&probe.entries))
+    let cache = ListCache::new(data);
+    let named = |videos: &[Video]| -> Vec<(String, String)> {
+        videos.iter().filter(|v| v.playable()).map(|v| (v.identity(), v.title.clone())).collect()
+    };
+    let renamed = cache.load(key).is_none_or(|old| named(&old) != named(&probe.entries));
+    cache.store(key, &probe.entries)?;
+    Ok(Refreshed { count: playable_count(&probe.entries), renamed })
 }
 
 /// Starts a refresh unless one is already running for this playlist. It never
@@ -757,13 +772,15 @@ pub async fn refresh_list(data: &Path, key: &str, url: &str, deadline: Duration)
 ///
 /// A successful one writes the count it read through `store` (live ranges:
 /// the list's range grows or shrinks and the rows after it move), which
-/// ticks the table to the source only when the count changed. A failed one
+/// ticks the table to the source only when the count changed. Other videos
+/// read in the same count tick it without writing anything: the names per
+/// number moved, and the core would go on showing the old ones. A failed one
 /// changes neither the cache nor the count.
 fn start_refresh(data: &Path, in_flight: &InFlight, store: Option<Arc<Store>>, key: &str, url: &str) {
     let (data, key_owned, url) = (data.to_path_buf(), key.to_string(), url.to_string());
     spawn_single_flight(in_flight, key, async move {
-        let count = match refresh_list(&data, &key_owned, &url, REFRESH_DEADLINE).await {
-            Ok(count) => count,
+        let Refreshed { count, renamed } = match refresh_list(&data, &key_owned, &url, REFRESH_DEADLINE).await {
+            Ok(read) => read,
             Err(e) => {
                 tracing::warn!("refreshing playlist {url} failed, keeping the cached list: {e:#}");
                 return;
@@ -771,9 +788,11 @@ fn start_refresh(data: &Path, in_flight: &InFlight, store: Option<Arc<Store>>, k
         };
         if let Some(store) = store {
             let count = u32::try_from(count).unwrap_or(u32::MAX);
-            if let Err(e) = store.set_playlist_count(&key_owned, count).await {
+            match store.set_playlist_count(&key_owned, count).await {
+                Ok(false) if renamed => store.announce(),
+                Ok(_) => {}
                 // The cache is fresh; the range follows at the next refresh.
-                tracing::warn!("playlist {url}: count {count} not saved: {e:?}");
+                Err(e) => tracing::warn!("playlist {url}: count {count} not saved: {e:?}"),
             }
         }
     });

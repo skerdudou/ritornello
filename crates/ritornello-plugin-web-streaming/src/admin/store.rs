@@ -143,6 +143,12 @@ impl Store {
         Ok(true)
     }
 
+    /// Ticks the table to the source without changing it: a refresh read
+    /// other videos in the same count, so the names per number moved while
+    /// nothing in `entries.toml` did.
+    pub fn announce(&self) {
+        self.saved.send_replace(());
+    }
     /// Takes the edit lock within what is left of the deadline.
     async fn lock(&self, started: Instant) -> Result<OwnedMutexGuard<()>, Text> {
         let left = self.deadline.saturating_sub(started.elapsed());

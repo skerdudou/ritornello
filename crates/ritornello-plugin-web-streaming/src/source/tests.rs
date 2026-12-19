@@ -1560,6 +1560,27 @@ async fn a_refresh_that_reads_the_same_count_ticks_nothing() {
     assert!(tokio::time::timeout(Duration::from_millis(300), source.poll_notification()).await.is_err(), "no tick");
 }
 
+/// Final review: a refresh that read as many playable videos but other ones
+/// never ticked, and the core kept naming number 3 after B.
+#[tokio::test]
+async fn a_refresh_that_reads_other_videos_in_the_same_count_ticks_once_and_writes_nothing() {
+    let (dir, mut source, table) = ranged_with_store();
+    // B was replaced by X on the site: still three playable videos.
+    let answer = playlist_answer(dir.path(), &[("aaaaaaaaaaa", "A"), ("xxxxxxxxxxx", "X"), ("ccccccccccc", "C")]);
+    install_tool(dir.path(), &format!("cat '{}'", answer.display()));
+    source.select(2).await; // A
+    settle(&source).await;
+    let n = notice_within_5s(&mut source).await.unwrap();
+    let names: Vec<String> = n.presets.unwrap().iter().map(|p| p.name.clone()).collect();
+    assert!(names.iter().any(|name| name.contains('X')), "number 3 is named after X now: {names:?}");
+    assert!(!names.iter().any(|name| name.contains('B')), "B is gone: {names:?}");
+    assert_eq!((n.preset, n.preset_name.as_deref()), (Some(2), Some("A")), "what plays keeps its number");
+    assert_eq!(n.preset_count, Some(5), "the count did not move");
+    assert_eq!(table.read().await.entry[1].count, Some(3));
+    assert!(!dir.path().join("entries.toml").exists(), "no count changed: nothing written");
+    assert!(tokio::time::timeout(Duration::from_millis(300), source.poll_notification()).await.is_err(), "one tick");
+}
+
 #[tokio::test]
 async fn a_failed_refresh_changes_no_count() {
     let (dir, mut source, table) = ranged_with_store();
