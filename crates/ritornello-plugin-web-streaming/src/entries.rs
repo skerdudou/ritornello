@@ -1,8 +1,10 @@
-//! The presets, and the playlists' cached contents, on disk.
+//! The rows, and the playlists' cached contents, on disk.
 //!
-//! `entries.toml` holds the numbered presets in the same contract as the
-//! radio's `stations.toml`: numbers 1..=99, unique, a missing file meaning a
-//! first run (empty), an unreadable one an error the caller logs before
+//! `entries.toml` holds the rows in the same contract as the radio's
+//! `stations.toml`, except that a row's `preset` is only its rank: 1..=255,
+//! unique, possibly sparse. The numbers the core sees are derived from the
+//! rows (`numbering`), a playlist taking one per video. A missing file means
+//! a first run (empty), an unreadable one an error the caller logs before
 //! starting empty. `lists/<key>.json` holds the videos of each playlist as
 //! the last successful probe saw them, under its `link::Link::cache_key`.
 
@@ -15,6 +17,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
+    /// The row's rank, 1..=255: it orders the rows and nothing more. The
+    /// numbers the core sees come from `numbering::layout`.
     pub preset: u8,
     /// The normalised address: on YouTube a `watch` URL for a video, a
     /// `playlist` URL for a playlist; on any other site the link itself.
@@ -23,7 +27,7 @@ pub struct Entry {
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub channel: Option<String>,
-    /// Videos in the playlist, as last probed.
+    /// Playable videos in the playlist, as last read: the numbers it takes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub count: Option<u32>,
     /// The site, as yt-dlp names its extractor (`Soundcloud`,
@@ -53,7 +57,7 @@ impl std::fmt::Display for ValidationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ValidationError::PresetOutOfRange { preset, title } => {
-                write!(f, "preset {preset} out of range 1-99 ({title})")
+                write!(f, "preset {preset} out of range 1-255({title})")
             }
             ValidationError::DuplicatePreset { preset } => write!(f, "duplicate preset {preset}"),
         }
@@ -84,7 +88,7 @@ impl Entries {
     pub fn validate(&self) -> std::result::Result<(), ValidationError> {
         let mut seen = std::collections::HashSet::new();
         for e in &self.entry {
-            if !(1..=99).contains(&e.preset) {
+            if e.preset == 0 {
                 return Err(ValidationError::PresetOutOfRange { preset: e.preset, title: e.title.clone() });
             }
             if !seen.insert(e.preset) {
@@ -94,6 +98,8 @@ impl Entries {
         Ok(())
     }
 
+    /// The row of a rank (the helpers below speak in ranks, not in the
+    /// numbers the core sees).
     pub fn by_preset(&self, preset: u8) -> Option<&Entry> {
         self.entry.iter().find(|e| e.preset == preset)
     }
@@ -110,13 +116,12 @@ impl Entries {
         p.iter().rev().copied().find(|x| *x < from).or_else(|| p.last().copied())
     }
 
-    /// Highest preset number, what the web grid shows (sparse tables expose
-    /// a few empty numbers, answered by the "empty preset" transient).
+    /// Highest row rank (not a count of numbers: see `numbering`).
     pub fn preset_count(&self) -> u8 {
         self.entry.iter().map(|e| e.preset).max().unwrap_or(0)
     }
 
-    /// The named presets, sorted by number.
+    /// The named rows, sorted by rank.
     pub fn presets(&self) -> Vec<Preset> {
         let mut v: Vec<Preset> =
             self.entry.iter().map(|e| Preset { index: e.preset, name: e.title.clone() }).collect();
@@ -218,13 +223,11 @@ mod tests {
         assert!(s.save(&path).is_err());
         assert_eq!(Entries::load(&path).unwrap(), sample(), "a refused save leaves the file alone");
 
-        for bad in [0u8, 100] {
-            let mut s = sample();
-            s.entry[0].preset = bad;
-            assert!(matches!(s.validate(), Err(ValidationError::PresetOutOfRange { .. })), "{bad}");
-        }
         let mut s = sample();
-        s.entry[0].preset = 99;
+        s.entry[0].preset = 0;
+        assert!(matches!(s.validate(), Err(ValidationError::PresetOutOfRange { .. })));
+        let mut s = sample();
+        s.entry[0].preset = 255;
         assert!(s.validate().is_ok());
 
         assert_eq!(sample().preset_count(), 3);
@@ -285,8 +288,24 @@ mod tests {
         std::fs::write(&path, "this is [not toml").unwrap();
         assert!(Entries::load(&path).is_err());
         // Parsable but invalid is refused as well, rather than half-loaded.
-        std::fs::write(&path, "[[entry]]\npreset = 100\nurl = \"u\"\nkind = \"video\"\ntitle = \"t\"\n").unwrap();
+        std::fs::write(&path, "[[entry]]\npreset = 0\nurl = \"u\"\nkind = \"video\"\ntitle = \"t\"\n").unwrap();
         assert!(Entries::load(&path).is_err());
+        // A rank past a u8 cannot even be read.
+        std::fs::write(&path, "[[entry]]\npreset = 256\nurl = \"u\"\nkind = \"video\"\ntitle = \"t\"\n").unwrap();
+        assert!(Entries::load(&path).is_err());
+    }
+
+    #[test]
+    fn an_older_sparse_table_still_loads_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("entries.toml");
+        let row = |p: u8| format!("[[entry]]\npreset = {p}\nurl = \"u\"\nkind = \"video\"\ntitle = \"t{p}\"\n");
+        std::fs::write(&path, format!("{}{}{}", row(99), row(1), row(5))).unwrap();
+        let loaded = Entries::load(&path).unwrap();
+        let layout = crate::numbering::layout(&loaded);
+        let titles: Vec<(u8, &str)> =
+            layout.spans().iter().map(|s| (s.first, loaded.entry[s.entry].title.as_str())).collect();
+        assert_eq!(titles, vec![(1, "t1"), (2, "t5"), (3, "t99")]);
     }
 
     #[test]
