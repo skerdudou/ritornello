@@ -1,14 +1,15 @@
 import type { PlayerPayload, SleepMode } from '../types'
 
 /** The durations the sleep timer menu offers, in minutes. */
-export const SLEEP_TIMER_MINUTES = [15, 30, 45, 60, 90] as const
+export const SLEEP_TIMER_MINUTES = [5, 15, 30, 45, 60] as const
 
 /**
  * The bounds of a timer's duration, in minutes: the core ignores a
- * `SetSleepTimer` outside them (`state::SLEEP_TIMER_MINUTES`), the same bounds
- * as an alarm's "turn off after".
+ * `SetSleepTimer` outside them (`state::SLEEP_TIMER_MINUTES`). Zero is a timer,
+ * due at once ("end of track" with under a minute of the song left); an
+ * alarm's "turn off after" starts at 1 (`ALARM_SLEEP_MIN`).
  */
-export const SLEEP_TIMER_MIN = 1
+export const SLEEP_TIMER_MIN = 0
 export const SLEEP_TIMER_MAX = 600
 
 /**

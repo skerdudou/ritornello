@@ -852,16 +852,19 @@ off, while the device still goes to standby on time. Past the deadline the key r
 during the fade.
 
 A click opens the menu, a dialog of the kit (which has no dropdown menu): the
-end mode first, then the duration. The keys **15, 30, 45, 60 and 90 min**
+end mode first, then the duration. The keys **5, 15, 30, 45 and 60 min**
 start nothing: each only **fills** the field below them (and gives it the
 focus), so "15" can be corrected to "20" — the owner's choice of a starting
 point over a one-click start. The key matching the field reads as pressed.
-The field takes a **whole number of minutes from 1 to 600**, the core's own
+The field takes a **whole number of minutes from 0 to 600**, the core's own
 bounds (below), and its **Start** button or Enter starts the timer, replacing
-a running one (including one an alarm armed). Anything else (empty, 0, 601,
-2.5) leaves the button disabled and sends nothing; the field reads
-`customMinutes` (`components/sleepTimer.ts`), where both bounds live, shared
-with the alarm dialog. The field is empty at each opening. While a timer runs, **+15 min** and **Cancel** come first. The mode
+a running one (including one an alarm armed). **0 is a timer**, due at once:
+it is how "end of track" is asked for with less than a minute of the song
+left (the device then waits for the track to change, within the usual
+five-minute cap). Anything else (empty, 601, 2.5) leaves the button disabled
+and sends nothing; the field reads `customMinutes` (`components/sleepTimer.ts`),
+where both bounds live. The alarm dialog keeps its own minimum of 1
+(`ALARM_SLEEP_MIN`). The field is empty at each opening. While a timer runs, **+15 min** and **Cancel** come first. The mode
 is **remembered**: the menu opens on the mode of the last timer started
 **from the menu** (an alarm's own timer does not change it), which
 the core keeps in `state.json` (`settings.sleep_timer_mode`, default `fade`,

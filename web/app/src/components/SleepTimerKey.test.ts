@@ -116,7 +116,7 @@ describe('SleepTimerKey', () => {
   it('opens on an empty field, whatever was filled before', async () => {
     const w = mountKey(payload())
     await openMenu(w)
-    await click('[data-sleep-minutes="90"]')
+    await click('[data-sleep-minutes="60"]')
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await flushPromises()
@@ -153,7 +153,17 @@ describe('SleepTimerKey', () => {
     await openMenu(w)
     const minutes = [...document.body.querySelectorAll('[data-sleep-timer-menu] [data-sleep-minutes]')]
       .map((el) => el.getAttribute('data-sleep-minutes'))
-    expect(minutes).toEqual(['15', '30', '45', '60', '90'])
+    expect(minutes).toEqual(['5', '15', '30', '45', '60'])
+    expect(minutes).not.toContain('90')
+  })
+
+  it('starts a zero-minute timer typed in the field', async () => {
+    const w = mountKey(payload(), 'end_of_track')
+    await openMenu(w)
+    await typeMinutes('0')
+    expect(inMenu('[data-sleep-custom-start]')!.hasAttribute('disabled')).toBe(false)
+    await click('[data-sleep-custom-start]')
+    expect(w.emitted('command')).toEqual([[{ cmd: 'SetSleepTimer', arg: { minutes: 0, mode: 'end_of_track' } }]])
   })
 
   /** Types `value` into the free-duration field, as a person would. */
@@ -184,10 +194,10 @@ describe('SleepTimerKey', () => {
     expect(w.emitted('command')).toEqual([[{ cmd: 'SetSleepTimer', arg: { minutes: 600, mode: 'immediate' } }]])
   })
 
-  it('refuses a typed duration the core would ignore: empty, 0, over 600, not whole', async () => {
+  it('refuses a typed duration the core would ignore: empty, over 600, not whole', async () => {
     const w = mountKey(payload())
     await openMenu(w)
-    for (const value of ['', '0', '601', '2.5', '-5']) {
+    for (const value of ['', '601', '2.5', '-5']) {
       await typeMinutes(value)
       expect(inMenu('[data-sleep-custom-start]')!.hasAttribute('disabled'), value).toBe(true)
       expect(inMenu('[data-sleep-custom-minutes]')!.getAttribute('aria-invalid'), value).toBe(value === '' ? null : 'true')
@@ -196,8 +206,10 @@ describe('SleepTimerKey', () => {
     }
     expect(w.emitted('command')).toBeUndefined()
     // Both bounds themselves are accepted.
-    await typeMinutes('1')
-    expect(inMenu('[data-sleep-custom-start]')!.hasAttribute('disabled')).toBe(false)
+    for (const value of ['0', '600']) {
+      await typeMinutes(value)
+      expect(inMenu('[data-sleep-custom-start]')!.hasAttribute('disabled'), value).toBe(false)
+    }
   })
 
   it('counts down by itself: 29:59 one second after a 30-minute deadline', async () => {
@@ -296,13 +308,15 @@ describe('sleep timer arithmetic', () => {
     expect(formatRemaining(5400 + 61)).toBe('1:31:01')
   })
 
-  it('reads a typed duration only as a whole number of minutes from 1 to 600', () => {
+  it('reads a typed duration only as a whole number of minutes from 0 to 600', () => {
     // The field binds a string once edited, a number before.
     expect(customMinutes('25')).toBe(25)
     expect(customMinutes(' 25 ')).toBe(25)
     expect(customMinutes(1)).toBe(1)
+    expect(customMinutes('0')).toBe(0)
+    expect(customMinutes(0)).toBe(0)
     expect(customMinutes('600')).toBe(600)
-    for (const bad of ['', '  ', '0', '601', '2.5', '-5', 'abc', '1e2x']) {
+    for (const bad of ['', '  ', '601', '2.5', '-5', 'abc', '1e2x']) {
       expect(customMinutes(bad), bad).toBeNull()
     }
   })

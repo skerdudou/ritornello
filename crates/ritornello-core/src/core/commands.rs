@@ -750,7 +750,7 @@ impl<P: Player> Core<P> {
             }
             // Only reached awake: `handle_command`'s standby gate drops all
             // three, so a timer is never armed on a sleeping device.
-            // Outside `SLEEP_TIMER_MINUTES` (0, or more than ten hours) it is
+            // Outside `SLEEP_TIMER_MINUTES` (more than ten hours) it is
             // not a timer the menu can send: ignored, not even remembered.
             Command::SetSleepTimer { minutes, mode } => {
                 if crate::state::SLEEP_TIMER_MINUTES.contains(&minutes) {

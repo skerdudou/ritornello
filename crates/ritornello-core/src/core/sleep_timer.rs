@@ -727,14 +727,14 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn set_sleep_timer_outside_its_bounds_is_ignored() {
         let (mut core, _calls, _sc, _rx, dir) = playing_at(40).await;
-        for minutes in [0, 601, u16::MAX] {
+        for minutes in [601, u16::MAX] {
             arm(&mut core, minutes, SleepMode::Immediate).await;
             assert_eq!(core.sleep_timer_state(), None, "{minutes}");
             assert_eq!(core.sleep_timer_mode(), SleepMode::Fade, "{minutes}: not even remembered");
         }
         assert_eq!(crate::state::load(&dir.path().join("state.json")).settings.sleep_timer_mode, SleepMode::Fade);
-        // Both ends are timers.
-        for minutes in [1, 600] {
+        // Both ends are timers, and so is zero: it is due at once.
+        for minutes in [0, 1, 600] {
             arm(&mut core, minutes, SleepMode::Immediate).await;
             let left = core.sleep_deadline().unwrap() - tokio::time::Instant::now().into_std();
             assert_eq!(left, minutes_span(minutes), "{minutes}");
@@ -867,6 +867,38 @@ mod tests {
         icy(&mut core, "Song A").await;
         waiting(&mut core).await;
         icy(&mut core, "Song B").await;
+        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+    }
+
+    /// A timer of zero minutes ("end of track" with less than a minute of the
+    /// song left) is due the instant it is armed, in every mode.
+    #[tokio::test(start_paused = true)]
+    async fn zero_minutes_reaches_the_deadline_at_once() {
+        let (mut core, _calls, _sc, _rx, _d) = playing_at(40).await;
+        arm(&mut core, 0, SleepMode::Immediate).await;
+        after(&mut core, Duration::ZERO).await;
+        assert!(core.standby);
+
+        let (mut core, _calls, _sc, _rx, _d) = playing_at(40).await;
+        arm(&mut core, 0, SleepMode::Fade).await;
+        after(&mut core, Duration::ZERO).await;
+        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+
+        let (mut core, _calls, _sc, _rx, _d) = playing_at(40).await;
+        icy(&mut core, "Song A").await;
+        arm(&mut core, 0, SleepMode::EndOfTrack).await;
+        after(&mut core, Duration::ZERO).await;
+        assert_eq!(phase(&core), Some(SleepPhase::WaitingEndOfTrack));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn zero_minutes_end_of_track_on_the_disc_ends_with_the_track() {
+        let (mut core, _calls, _sc, _rx, _d) = playing_at(40).await;
+        on_the_disc(&mut core).await;
+        arm(&mut core, 0, SleepMode::EndOfTrack).await;
+        after(&mut core, Duration::ZERO).await;
+        assert_eq!(phase(&core), Some(SleepPhase::WaitingEndOfTrack));
+        core.handle_event(Event::TrackChanged(2)).await;
         assert_eq!(phase(&core), Some(SleepPhase::Fading));
     }
 
