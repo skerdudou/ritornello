@@ -4,19 +4,23 @@
 //! through [`Store::change`]: it clones the table, lets the edit act on the
 //! clone, renumbers by position, validates, writes, and only then swaps the
 //! memory. A refused edit or a failed write changes nothing and tells nobody.
+//!
+//! The source half writes one thing, through the same lock, write and tick:
+//! the count a refresh of a playlist read ([`Store::set_playlist_count`]).
+//! There is no second writer of `entries.toml`.
 
 use super::probe::ProbeState;
 use super::{keyed, keyed_with, SAVE_DEADLINE};
 use ritornello_plugin_web_streaming::entries::{Entries, Entry, ListCache, ValidationError};
 use ritornello_plugin_web_streaming::link::parse_link;
 use ritornello_plugin_web_streaming::targets;
-use ritornello_plugin_web_streaming::ytdlp::Kind;
+use ritornello_plugin_web_streaming::ytdlp::{Kind, Video};
 use ritornello_proto::Text;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::RwLock as AsyncRwLock;
+use tokio::sync::{OwnedMutexGuard, RwLock as AsyncRwLock};
 
 pub(crate) struct Store {
     data: PathBuf,
@@ -73,12 +77,7 @@ impl Store {
         F: FnOnce(&mut Vec<Entry>) -> Result<(), Text> + Send,
     {
         let started = Instant::now();
-        let Ok(editing) = tokio::time::timeout(self.deadline, self.edit.clone().lock_owned()).await else {
-            // An earlier write still runs (or is stuck): this one fails
-            // cleanly rather than queueing past the route's ceiling.
-            tracing::warn!("entries not saved: an earlier change still writes them");
-            return Err(keyed("save_failed"));
-        };
+        let editing = self.lock(started).await?;
         let mut rows = self.entries.read().await.entry.clone();
         rows.sort_by_key(|e| e.preset);
         f(&mut rows)?;
@@ -87,7 +86,7 @@ impl Store {
         }
         let table = Entries { entry: rows };
         table.validate().map_err(|e| match e {
-            // Positions only run past 99 (or 255, saturated): one preset too many.
+            // Positions only run past 255 (saturated): one preset too many.
             ValidationError::PresetOutOfRange { .. } => keyed("too_many_entries"),
             ValidationError::DuplicatePreset { preset } => keyed_with("duplicate_preset", "preset", preset),
         })?;
@@ -106,6 +105,75 @@ impl Store {
         // change: the first `select` of a new playlist never meets an empty
         // cache (which would refuse it, and refresh in the background).
         let probed = probe.lock().unwrap_or_else(|p| p.into_inner()).lists_for(&table);
+        // Kept until the memory is swapped: a change that read the table
+        // before the swap would write over this one.
+        let _editing = self.write(editing, started, &table, probed).await?;
+        // Stored now: their copy in memory is not needed any more.
+        probe.lock().unwrap_or_else(|p| p.into_inner()).forget_lists_of(&table);
+        self.swap(table).await;
+        Ok(())
+    }
+
+    /// A refresh of the playlist cached under `key` read `count` playable
+    /// videos: every playlist row of that list takes that many numbers, and
+    /// the rows after it move (the ranges are live). The same lock, write and
+    /// tick as [`Store::change`], but the ranks do not move and no probe is
+    /// involved. Written and ticked **only when a count changed**: a refresh
+    /// runs at each play of a list, and an unchanged one must not rewrite the
+    /// file nor make the source announce the table again.
+    ///
+    /// `Ok(true)` when the table changed, `Ok(false)` when nothing did.
+    pub async fn set_playlist_count(&self, key: &str, count: u32) -> Result<bool, Text> {
+        let started = Instant::now();
+        let editing = self.lock(started).await?;
+        let mut table = self.entries.read().await.clone();
+        let mut changed = false;
+        for row in table.entry.iter_mut().filter(|e| e.kind == Kind::Playlist) {
+            let same_list = parse_link(&row.url).ok().and_then(|l| l.cache_key()).is_some_and(|k| k == key);
+            if same_list && row.count != Some(count) {
+                row.count = Some(count);
+                changed = true;
+            }
+        }
+        if !changed {
+            return Ok(false);
+        }
+        let _editing = self.write(editing, started, &table, HashMap::new()).await?;
+        self.swap(table).await;
+        Ok(true)
+    }
+
+    /// Ticks the table to the source without changing it: a refresh read
+    /// other videos in the same count, so the names per number moved while
+    /// nothing in `entries.toml` did.
+    pub fn announce(&self) {
+        self.saved.send_replace(());
+    }
+    /// Takes the edit lock within what is left of the deadline.
+    async fn lock(&self, started: Instant) -> Result<OwnedMutexGuard<()>, Text> {
+        let left = self.deadline.saturating_sub(started.elapsed());
+        match tokio::time::timeout(left, self.edit.clone().lock_owned()).await {
+            Ok(editing) => Ok(editing),
+            Err(_) => {
+                // An earlier write still runs (or is stuck): this one fails
+                // cleanly rather than queueing past the route's ceiling.
+                tracing::warn!("entries not saved: an earlier change still writes them");
+                Err(keyed("save_failed"))
+            }
+        }
+    }
+
+    /// Writes the caches of `probed` and `table` as `entries.toml`, on a
+    /// blocking thread, within what is left of the deadline. The lock goes
+    /// into the write and comes back out of it: a write that outlived the
+    /// deadline keeps it until it really ends.
+    async fn write(
+        &self,
+        editing: OwnedMutexGuard<()>,
+        started: Instant,
+        table: &Entries,
+        probed: HashMap<String, Vec<Video>>,
+    ) -> Result<OwnedMutexGuard<()>, Text> {
         let (data, path) = (self.data.clone(), self.data.join("entries.toml"));
         let to_write = table.clone();
         let before_write = self.before_write.clone();
@@ -128,23 +196,19 @@ impl Store {
             Ok(editing)
         })
         .await;
-        // Kept until the memory is swapped: a change that read the table
-        // before the swap would write over this one.
-        let _editing = match written {
-            Ok(editing) => editing,
-            Err(e) => {
-                // The path and the cause stay in the log, not on the page.
-                tracing::warn!("entries not saved: {e}");
-                return Err(keyed("save_failed"));
-            }
-        };
-        // Stored now: their copy in memory is not needed any more.
-        probe.lock().unwrap_or_else(|p| p.into_inner()).forget_lists_of(&table);
+        written.map_err(|e| {
+            // The path and the cause stay in the log, not on the page.
+            tracing::warn!("entries not saved: {e}");
+            keyed("save_failed")
+        })
+    }
+
+    /// The memory takes the table just written, and the source half is told.
+    async fn swap(&self, table: Entries) {
         *self.entries.write().await = table;
         // On every successful change, as the radio does: the core's own merge
         // drops what did not change.
         self.saved.send_replace(());
-        Ok(())
     }
 
     /// The addresses the table holds now.

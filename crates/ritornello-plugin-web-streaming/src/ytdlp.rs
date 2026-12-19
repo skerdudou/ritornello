@@ -115,6 +115,12 @@ impl Video {
         parse_link(self.url.as_deref()?).ok()?.watch_url()
     }
 
+    /// Whether a list can play this entry: available, and with an address fit
+    /// to be written down ([`Video::play_url`]).
+    pub fn playable(&self) -> bool {
+        self.available && self.play_url().is_some()
+    }
+
     /// What a `metadata` plugin knows this entry by: YouTube's id as it
     /// always was, `extractor:id` for any other site (`web:id` when yt-dlp
     /// named no extractor).
@@ -147,6 +153,12 @@ impl Video {
         let decoded = decoded.trim();
         (!decoded.is_empty() && !decoded.chars().all(|c| c.is_ascii_digit())).then(|| decoded.to_string())
     }
+}
+
+/// How many entries of a list can play: the numbers a playlist row takes
+/// (`Entry::count`), set by the probe and by every refresh of the list alike.
+pub fn playable_count(videos: &[Video]) -> usize {
+    videos.iter().filter(|v| v.playable()).count()
 }
 
 /// `%XX` decoded, the rest kept; invalid UTF-8 replaced.

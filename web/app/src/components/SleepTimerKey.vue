@@ -8,7 +8,7 @@ import { useCatalog } from '../composables/useCatalog'
 import type { Command, PlayerPayload, SleepMode } from '../types'
 import { unavailable } from '../views/remoteCommands'
 import {
-  customMinutes, formatRemaining, remainingSeconds, SLEEP_MODES, SLEEP_TIMER_EXTEND_MIN,
+  customMinutes, deviceNowMs, formatRemaining, remainingSeconds, SLEEP_MODES, SLEEP_TIMER_EXTEND_MIN,
   SLEEP_TIMER_MAX, SLEEP_TIMER_MIN, SLEEP_TIMER_MINUTES,
 } from './sleepTimer'
 
@@ -18,7 +18,11 @@ import {
  *
  * At rest it is a bare moon. While a timer runs it reads the time left,
  * counted down **here**, once a second, from the deadline the core pushed
- * (`sleep_timer.ends_at_unix_s`): the core publishes the deadline on each
+ * (`sleep_timer.ends_at_unix_s`), **against the device's clock**, not the
+ * browser's: the deadline is a device wall-clock instant, and the Pi has no
+ * RTC (it syncs NTP once a day), so its time can differ from the browser's
+ * by minutes. Each frame carries the device's clock at send time, and
+ * `deviceNowMs` carries it forward between frames. The core publishes the deadline on each
  * change and never a frame per second for the timer alone, and this key
  * asks for nothing either. Once the deadline has passed the key reads what
  * the device is doing instead — waiting for the track to end (the deadline
@@ -96,7 +100,7 @@ const keyText = computed(() => {
   if (!st) return ''
   if (st.phase === 'fading') return t.value('sleep_timer_fading')
   if (st.phase === 'waiting_end_of_track') return t.value('sleep_timer_waiting')
-  return formatRemaining(remainingSeconds(st.ends_at_unix_s, now.value))
+  return formatRemaining(remainingSeconds(st.ends_at_unix_s, deviceNowMs(props.state, now.value)))
 })
 const keyLabel = computed(() => (keyText.value ? `${t.value('sleep_timer')} ${keyText.value}` : t.value('sleep_timer')))
 

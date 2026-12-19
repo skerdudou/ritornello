@@ -22,7 +22,7 @@ use super::store::Store;
 use super::{keyed, Text, MAX_LINKS};
 use ritornello_plugin_web_streaming::entries::{Entries, Entry};
 use ritornello_plugin_web_streaming::link::{parse_lines, Link, LinkError};
-use ritornello_plugin_web_streaming::ytdlp::{Kind, PROBE_DEADLINE, ToolError, Video, Ytdlp};
+use ritornello_plugin_web_streaming::ytdlp::{playable_count, Kind, PROBE_DEADLINE, ToolError, Video, Ytdlp};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -186,12 +186,12 @@ fn lock(probe: &Mutex<ProbeState>) -> std::sync::MutexGuard<'_, ProbeState> {
     probe.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The most presets a table holds (`entries` numbers them 1 to 99).
-const MAX_PRESETS: usize = 99;
+/// The most rows a table holds: each takes at least one of the core's numbers.
+const MAX_PRESETS: usize = ritornello_plugin_web_streaming::numbering::MAX_NUMBER as usize;
 
 /// Adds `found` at the end of the table, judged under the store's edit lock:
-/// `already_present` when its address is there, `table_full` at 99 presets
-/// (before the renumbering would run past 99).
+/// `already_present` when its address is there, `table_full` at 255 rows
+/// (before the renumbering would run past 255).
 fn push(rows: &mut Vec<Entry>, found: &Found) -> Result<(), Text> {
     if rows.iter().any(|e| e.url == found.url) {
         return Err(keyed("already_present"));
@@ -382,7 +382,7 @@ async fn probe_link(shared: &super::Shared, ytdlp: &Ytdlp, link: &Link) -> Resul
                     kind,
                     title: p.title,
                     channel: p.channel,
-                    count: (kind == Kind::Playlist).then(|| u32::try_from(p.entries.len()).unwrap_or(u32::MAX)),
+                    count: (kind == Kind::Playlist).then(|| u32::try_from(playable_count(&p.entries)).unwrap_or(u32::MAX)),
                     site: (!p.extractor.is_empty()).then_some(p.extractor),
                     identity,
                 });

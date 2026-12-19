@@ -73,9 +73,24 @@ pub(super) async fn player_sse(
         // Serializing a `PlayerState` cannot fail (only simple types); in case
         // of the unexpected, an empty object beats a cut connection, which the
         // client would interpret as a failure.
-        Ok(axum::response::sse::Event::default()
-            .json_data(&state)
-            .unwrap_or_else(|_| axum::response::sse::Event::default().data("{}")))
+        //
+        // The frame is stamped with the device's clock **at send time**, not
+        // at publish time: the page counts the sleep timer's deadline (a
+        // device wall-clock instant) against it, since the Pi has no RTC and
+        // its time can differ from the browser's by minutes. Added to the
+        // JSON only, so the wire fingerprint of `PlayerState` does not move.
+        let frame = serde_json::to_value(&state).ok().map(|mut value| {
+            if let Some(object) = value.as_object_mut() {
+                let ms = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_millis() as u64);
+                object.insert("device_unix_ms".into(), ms.into());
+            }
+            value
+        });
+        Ok(frame
+            .and_then(|value| axum::response::sse::Event::default().json_data(value).ok())
+            .unwrap_or_else(|| axum::response::sse::Event::default().data("{}")))
     });
 
     axum::response::Sse::new(stream).keep_alive(axum::response::sse::KeepAlive::default())
@@ -338,6 +353,36 @@ mod tests {
         assert_eq!(v["title"], "Miles Davis - So What");
         assert_eq!(v["source"], "radio");
         assert_eq!(v["origin"], "icy");
+    }
+
+    /// The page counts the sleep timer down against the device's clock (the
+    /// Pi has no RTC, its time can differ from the browser's by minutes), so
+    /// each frame carries the clock **at send time**: a connection opened
+    /// later, with nothing published in between, must read a later instant.
+    #[tokio::test]
+    async fn player_frames_carry_the_device_clock_at_send_time() {
+        let now_ms = || {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as i64
+        };
+        let (state, _tx) = tests_support::app_state_with_player(player_state("clock"));
+        let app = router(state);
+        let resp = app
+            .clone()
+            .oneshot(Request::get("/api/player").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let mut body = resp.into_body().into_data_stream();
+        let first = next_frame(&mut body).await["device_unix_ms"].as_i64().expect("device_unix_ms is a number");
+        assert!((first - now_ms()).abs() < 2_000, "device_unix_ms {first} is not the current time");
+
+        tokio::time::sleep(std::time::Duration::from_millis(1_100)).await;
+        let resp = app.oneshot(Request::get("/api/player").body(Body::empty()).unwrap()).await.unwrap();
+        let mut body = resp.into_body().into_data_stream();
+        let second = next_frame(&mut body).await["device_unix_ms"].as_i64().expect("device_unix_ms is a number");
+        assert!(second - first >= 1_000, "stamped at publish, not at send: {first} then {second}");
     }
 
     #[tokio::test]

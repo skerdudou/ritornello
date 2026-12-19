@@ -62,7 +62,10 @@ export function usePlayer() {
     stream = new EventSource('/api/player')
     stream.onmessage = (e: MessageEvent) => {
       try {
-        state.value = JSON.parse(e.data as string) as PlayerPayload
+        // `received_at_ms` pairs the frame's `device_unix_ms` with this
+        // browser's clock, so the device's time can be carried forward
+        // between frames (`deviceNowMs`).
+        state.value = { ...(JSON.parse(e.data as string) as PlayerPayload), received_at_ms: Date.now() }
       } catch {
         // Unreadable frame: keep the previous display rather than emptying it.
       }

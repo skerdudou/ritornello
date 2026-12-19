@@ -1,7 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import SleepTimerKey from './SleepTimerKey.vue'
-import { customMinutes, formatRemaining, remainingSeconds } from './sleepTimer'
+import { customMinutes, deviceNowMs, formatRemaining, remainingSeconds } from './sleepTimer'
 import { resetCatalog } from '../composables/useCatalog'
 import type { PlayerPayload, SleepMode, SleepTimerState } from '../types'
 
@@ -116,7 +116,7 @@ describe('SleepTimerKey', () => {
   it('opens on an empty field, whatever was filled before', async () => {
     const w = mountKey(payload())
     await openMenu(w)
-    await click('[data-sleep-minutes="90"]')
+    await click('[data-sleep-minutes="60"]')
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     await flushPromises()
@@ -153,7 +153,17 @@ describe('SleepTimerKey', () => {
     await openMenu(w)
     const minutes = [...document.body.querySelectorAll('[data-sleep-timer-menu] [data-sleep-minutes]')]
       .map((el) => el.getAttribute('data-sleep-minutes'))
-    expect(minutes).toEqual(['15', '30', '45', '60', '90'])
+    expect(minutes).toEqual(['5', '15', '30', '45', '60'])
+    expect(minutes).not.toContain('90')
+  })
+
+  it('starts a zero-minute timer typed in the field', async () => {
+    const w = mountKey(payload(), 'end_of_track')
+    await openMenu(w)
+    await typeMinutes('0')
+    expect(inMenu('[data-sleep-custom-start]')!.hasAttribute('disabled')).toBe(false)
+    await click('[data-sleep-custom-start]')
+    expect(w.emitted('command')).toEqual([[{ cmd: 'SetSleepTimer', arg: { minutes: 0, mode: 'end_of_track' } }]])
   })
 
   /** Types `value` into the free-duration field, as a person would. */
@@ -184,10 +194,10 @@ describe('SleepTimerKey', () => {
     expect(w.emitted('command')).toEqual([[{ cmd: 'SetSleepTimer', arg: { minutes: 600, mode: 'immediate' } }]])
   })
 
-  it('refuses a typed duration the core would ignore: empty, 0, over 600, not whole', async () => {
+  it('refuses a typed duration the core would ignore: empty, over 600, not whole', async () => {
     const w = mountKey(payload())
     await openMenu(w)
-    for (const value of ['', '0', '601', '2.5', '-5']) {
+    for (const value of ['', '601', '2.5', '-5']) {
       await typeMinutes(value)
       expect(inMenu('[data-sleep-custom-start]')!.hasAttribute('disabled'), value).toBe(true)
       expect(inMenu('[data-sleep-custom-minutes]')!.getAttribute('aria-invalid'), value).toBe(value === '' ? null : 'true')
@@ -196,8 +206,10 @@ describe('SleepTimerKey', () => {
     }
     expect(w.emitted('command')).toBeUndefined()
     // Both bounds themselves are accepted.
-    await typeMinutes('1')
-    expect(inMenu('[data-sleep-custom-start]')!.hasAttribute('disabled')).toBe(false)
+    for (const value of ['0', '600']) {
+      await typeMinutes(value)
+      expect(inMenu('[data-sleep-custom-start]')!.hasAttribute('disabled'), value).toBe(false)
+    }
   })
 
   it('counts down by itself: 29:59 one second after a 30-minute deadline', async () => {
@@ -208,6 +220,21 @@ describe('SleepTimerKey', () => {
     await vi.advanceTimersByTimeAsync(1000)
     expect(key(w).text()).toContain('29:59')
     expect(key(w).attributes('aria-label')).toContain('29:59')
+  })
+
+  it("the countdown follows the device clock, not the browser's", () => {
+    // The Pi has no RTC: its clock was 23 s ahead of the browser's here. The
+    // deadline is a device instant, so it is read against the device's clock.
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW_S * 1000)
+    const browserNow = Date.now()
+    const deviceNow = browserNow + 23_000
+    const w = mountKey(payload({
+      device_unix_ms: deviceNow,
+      received_at_ms: browserNow,
+      sleep_timer: timer({ ends_at_unix_s: deviceNow / 1000 + 120 }),
+    }))
+    expect(key(w).text()).toContain('02:00')
   })
 
   it('shows only the icon while no timer runs', () => {
@@ -252,6 +279,21 @@ describe('SleepTimerKey', () => {
   })
 })
 
+describe('deviceNowMs', () => {
+  it('is the device clock at receipt plus the time elapsed since', () => {
+    const s = payload({ device_unix_ms: 1_000_000, received_at_ms: 500 })
+    expect(deviceNowMs(s, 500)).toBe(1_000_000)
+    expect(deviceNowMs(s, 3_500)).toBe(1_003_000)
+  })
+
+  it("falls back to the browser's clock when either stamp is absent", () => {
+    expect(deviceNowMs(null, 42)).toBe(42)
+    expect(deviceNowMs(payload(), 42)).toBe(42)
+    expect(deviceNowMs(payload({ device_unix_ms: 1_000_000 }), 42)).toBe(42)
+    expect(deviceNowMs(payload({ received_at_ms: 5 }), 42)).toBe(42)
+  })
+})
+
 describe('sleep timer arithmetic', () => {
   it('never goes below zero, and rounds up', () => {
     expect(remainingSeconds(NOW_S, NOW_S * 1000 + 5000)).toBe(0)
@@ -266,13 +308,15 @@ describe('sleep timer arithmetic', () => {
     expect(formatRemaining(5400 + 61)).toBe('1:31:01')
   })
 
-  it('reads a typed duration only as a whole number of minutes from 1 to 600', () => {
+  it('reads a typed duration only as a whole number of minutes from 0 to 600', () => {
     // The field binds a string once edited, a number before.
     expect(customMinutes('25')).toBe(25)
     expect(customMinutes(' 25 ')).toBe(25)
     expect(customMinutes(1)).toBe(1)
+    expect(customMinutes('0')).toBe(0)
+    expect(customMinutes(0)).toBe(0)
     expect(customMinutes('600')).toBe(600)
-    for (const bad of ['', '  ', '0', '601', '2.5', '-5', 'abc', '1e2x']) {
+    for (const bad of ['', '  ', '601', '2.5', '-5', 'abc', '1e2x']) {
       expect(customMinutes(bad), bad).toBeNull()
     }
   })

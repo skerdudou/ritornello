@@ -326,10 +326,16 @@ pub struct AlarmSleep {
     pub mode: ritornello_proto::SleepMode,
 }
 
-/// Bounds of a sleep timer, in minutes: the menu's (`Command::SetSleepTimer`,
-/// `Command::ExtendSleepTimer`) and an alarm's `sleep_after` alike. Ten hours
-/// at the top: past that it is no longer a timer to fall asleep with.
-pub const SLEEP_TIMER_MINUTES: std::ops::RangeInclusive<u16> = 1..=600;
+/// Bounds of the menu's sleep timer, in minutes (`Command::SetSleepTimer`;
+/// `Command::ExtendSleepTimer` reads the top). Zero is a timer: due at once,
+/// which is how "end of track" is asked for with less than a minute of the
+/// song left. Ten hours at the top: past that it is no longer a timer to
+/// fall asleep with.
+pub const SLEEP_TIMER_MINUTES: std::ops::RangeInclusive<u16> = 0..=600;
+
+/// Bounds of an alarm's `sleep_after`, in minutes: the menu's, without zero
+/// (an alarm that turns itself off the instant it rings is a mistake).
+pub const ALARM_SLEEP_MINUTES: std::ops::RangeInclusive<u16> = 1..=600;
 
 /// What is wrong with an alarm list. One list of rules for both readers: a
 /// `PUT /api/settings` refuses the first problem (`validate_alarms`), and
@@ -369,7 +375,7 @@ impl Alarm {
             return Some(AlarmProblem::Volume);
         }
         if let Some(sleep) = &self.sleep_after
-            && !SLEEP_TIMER_MINUTES.contains(&sleep.minutes)
+            && !ALARM_SLEEP_MINUTES.contains(&sleep.minutes)
         {
             return Some(AlarmProblem::SleepMinutes);
         }
@@ -1056,6 +1062,27 @@ mod tests {
         assert_eq!(st.settings.overlay_ms, 3000);
         let kept: Vec<(u32, u8)> = st.settings.alarms.iter().map(|a| (a.id, a.hour)).collect();
         assert_eq!(kept, vec![(1, 7), (10, 8)]);
+    }
+
+    /// The menu's timer may be zero minutes; an alarm's "turn off after" may
+    /// not (an alarm that stops the instant it starts is a mistake).
+    #[test]
+    fn an_alarm_turns_off_after_at_least_one_minute() {
+        let alarm = |minutes| Alarm {
+            id: 1,
+            enabled: true,
+            hour: 7,
+            minute: 0,
+            days: vec![ritornello_proto::Weekday::Monday],
+            target: AlarmTarget::Resume,
+            volume: 30,
+            sleep_after: Some(AlarmSleep { minutes, mode: ritornello_proto::SleepMode::Fade }),
+        };
+        assert_eq!(alarm(0).problem(), Some(AlarmProblem::SleepMinutes));
+        assert_eq!(alarm(1).problem(), None);
+        assert_eq!(alarm(600).problem(), None);
+        assert_eq!(alarm(601).problem(), Some(AlarmProblem::SleepMinutes));
+        assert!(SLEEP_TIMER_MINUTES.contains(&0), "the menu's timer may be zero");
     }
 
     fn customised() -> PersistedState {

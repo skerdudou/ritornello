@@ -2613,8 +2613,9 @@ device. It needs **`python3`** on the device (see
 
 ### Presets
 
-Presets work like the radio's: numbered **by position** (1 to 99),
-reordered by dragging a row by its ⠿ handle, with a finger (after a 0.4 s
+Presets are kept **by position** like the radio's, but what the core
+numbers is not the row (see [Numbers and playlists](#numbers-and-playlists)):
+rows are reordered by dragging a row by its ⠿ handle, with a finger (after a 0.4 s
 press) or a mouse (or with the ▲▼ arrows, the keyboard path), announced to the core as
 `preset_count`, listed by name for `list_presets`. They are kept in
 `entries.toml`. A change that moves or renames the preset
@@ -2627,8 +2628,8 @@ once.** The page names a preset by its number *and* its link when it asks for
 a change, so a page that has gone stale (another browser changed the list)
 is refused with a "the list changed meanwhile" message and shown the current
 list instead of acting on the wrong row. A rename to an empty title is
-refused; a 100th preset, or a link already in the list, is refused with its
-own message.
+refused; a 256th row, or a link already in the list, is refused with its
+own message (`table_full`, `already_present`).
 
 Links are pasted in the **Add** dialog, opened from the Presets card's
 header, **one link per line**. The dialog closes at once; each link then
@@ -2665,6 +2666,30 @@ failed refresh keeps the old list. Adding a playlist writes its freshly
 probed videos to that cache when it is added. Shuffle and repeat are not
 supported by this source yet (the order of `files` is private to its
 binary).
+
+### Numbers and playlists
+
+A row's `preset` is only its **rank**; the numbers the core sees are derived
+from the rows' order (`numbering.rs`, with a TypeScript twin, `numberRanges`
+in the page's `ui/src/data.ts`, which must change with it). A video takes
+one number. A **playlist takes one number per playable video** (`count`),
+so a ten-video playlist is ten numbers on the remote and in the web grid,
+and the rows after it shift by ten. The numbers run 1 to 255, the core's
+ceiling (a `u8`), and a table holds at most 255 rows, so that every row can
+keep at least one number. A playlist that would overrun 255 is **cut
+short** so that every later row keeps a number of its own: the earlier rows
+win, the cut falls on the playlist. The videos past the cut still play in
+sequence and by next and previous; they simply have no number of their own.
+A playlist never read yet, or read empty, takes one number so that its row
+stays reachable.
+
+**The ranges are live.** Each play of a playlist triggers a background
+refresh of its list, and every read of it (that one, or the probe that added
+it) updates its `count` through the store: if the playlist grew or lost
+videos, the numbers of every later row move with it. A number written down
+yesterday may therefore select another video today; the configuration page
+shows each row's range ("2–13", or "+N without a number" for the videos
+past the cut) so the operator can see what the remote reaches.
 
 ### Playback
 
@@ -2715,7 +2740,8 @@ chains, and why the expiry of stream URLs does not matter.
 - While a playlist plays, next and previous are mpv's (`PlayerNext` /
   `PlayerPrev`) and the position comes back through `player_track`; on a
   single video, or when stopped, they move to the adjacent preset as the
-  radio does.
+  radio does. Next on a playlist's last video moves to the next row rather
+  than stopping.
 - **The cover is the site's thumbnail**, the very one a download takes
   (`largest_jpg` of the probe), for each video that starts: a preset, or
   each move of mpv in its list. A playlist's videos carry theirs in the

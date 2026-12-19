@@ -614,6 +614,18 @@ export interface PlayerPayload {
    */
   location?: string
   /**
+   * The device's wall clock (ms since the epoch) when the core sent this
+   * frame. Stamped at send time, so a later connection reads a later instant.
+   * Optional: absent from a frame of an older core.
+   */
+  device_unix_ms?: number
+  /**
+   * The browser's `Date.now()` when this frame was received, set by
+   * `usePlayer` (never sent). Paired with `device_unix_ms`, it carries the
+   * device's clock forward between frames (`deviceNowMs`).
+   */
+  received_at_ms?: number
+  /**
    * Already translated state sentence: the status declared by the source
    * ("NO DISC") or the standby word resolved by the core. `null` when there
    * is nothing to say.

@@ -16,7 +16,7 @@ struct State {
 pub fn load(data_dir: &Path) -> Option<u8> {
     let text = std::fs::read_to_string(data_dir.join("state.json")).ok()?;
     let state: State = serde_json::from_str(&text).ok()?;
-    (1..=99).contains(&state.preset).then_some(state.preset)
+    (1..=crate::numbering::MAX_NUMBER).contains(&state.preset).then_some(state.preset)
 }
 
 pub fn save(data_dir: &Path, preset: u8) -> Result<()> {
@@ -33,6 +33,11 @@ mod tests {
         assert_eq!(load(dir.path()), None);
         save(dir.path(), 7).unwrap();
         assert_eq!(load(dir.path()), Some(7));
+        // A number inside a long playlist's range, up to the core's ceiling.
+        for n in [100, 255] {
+            save(dir.path(), n).unwrap();
+            assert_eq!(load(dir.path()), Some(n));
+        }
         std::fs::write(dir.path().join("state.json"), "{\"preset\":0}").unwrap();
         assert_eq!(load(dir.path()), None);
         std::fs::write(dir.path().join("state.json"), "nope").unwrap();

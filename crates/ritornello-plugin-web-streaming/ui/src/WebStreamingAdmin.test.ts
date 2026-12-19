@@ -32,8 +32,32 @@ describe('WebStreamingAdmin', () => {
   it('lists the presets in order, by the number the server gave', async () => {
     const { w } = await mountAdmin({ entries: [video(2, 'B'), video(1, 'A'), list(3)] })
     expect(titles(w)).toEqual(['A', 'B', 'List 3'])
-    expect(w.findAll('[data-entry-num]').map((n) => n.text())).toEqual(['1', '2', '3'])
+    expect(w.findAll('[data-entry-num]').map((n) => n.text())).toEqual(['1', '2', '3–14'])
     expect(w.text()).toContain('12 videos')
+  })
+
+  it('shows the numbers each row takes, and follows a move', async () => {
+    const { w, s } = await mountAdmin({ entries: [video(1), list(2), video(3)] })
+    s.onPut = (p) => {
+      if (p.op !== 'move') return
+      const rows = [...s.data.entries]
+      const [moved] = rows.splice(rows.findIndex((e) => e.url === p.url), 1)
+      rows.splice(Number(p.to) - 1, 0, moved!)
+      s.data.entries = rows.map((e, i) => ({ ...e, preset: i + 1 }))
+    }
+    const nums = () => w.findAll('[data-entry-num]').map((n) => n.text())
+    expect(nums()).toEqual(['1', '2–13', '14'])
+    await w.findAll('[data-entry-up]')[1]!.trigger('click')
+    await flushPromises()
+    expect(nums()).toEqual(['1–12', '13', '14'])
+  })
+
+  it('says how many videos of a capped playlist have no number', async () => {
+    const capped: Entry = { ...list(1), count: 300 }
+    const { w } = await mountAdmin({ entries: [capped, video(2), video(3)] })
+    expect(w.findAll('[data-entry-num]').map((n) => n.text())).toEqual(['1–253', '254', '255'])
+    expect(w.find('[data-entry-unnumbered]').text()).toBe('+47 without a number')
+    expect(w.findAll('[data-entry-unnumbered]')).toHaveLength(1)
   })
 
   it('has no Save button', async () => {

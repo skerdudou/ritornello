@@ -672,7 +672,9 @@ window extends it rather than starting a new one. The next digit
 (`Select`) consumes the pending offset — effective number = offset +
 digit — and clears the overlay; any other command abandons a pending
 offset outright, since pressing, say, a volume key mid-sequence is a
-change of mind, not a step of it.
+change of mind, not a step of it. An offset that pushes the selection past
+255 (the ceiling of a source's numbers) selects nothing, rather than landing
+on the last preset.
 
 Key **`0` is worth ten**, so a decade covers `offset + 1 .. offset + 10`:
 1-10, then 11-20, then 21-30. `0` alone picks preset 10, `+10` `0` picks 20.
@@ -845,23 +847,31 @@ timer counts down it reads the time left, counted down **in the browser**,
 once a second, from the deadline the core pushed
 (`sleep_timer.ends_at_unix_s` in the `GET /api/player` frame): the core
 publishes the deadline when it changes and never a frame per second for the
-timer alone. The countdown therefore reads the browser's own clock against
-the device's deadline: a browser whose clock is a minute off shows a minute
-off, while the device still goes to standby on time. Past the deadline the key reads what the device is doing instead
+timer alone. The countdown therefore reads the **device's clock**, not the
+browser's: every `/api/player` SSE frame carries `device_unix_ms`, stamped
+when the frame is sent, and the page pairs it with the moment it received
+the frame to know how far the device's clock is from its own. It is needed
+because the Pi has no real-time clock: DietPi sets the time from NTP at boot
+and then once a day, so between two syncs it drifts, and a browser whose
+clock differs used to show, say, 2:23 on a 2-minute timer while the device
+still went to standby on time. Past the deadline the key reads what the device is doing instead
 — "After this track" while it waits for the end of the track, "Fading out"
 during the fade.
 
 A click opens the menu, a dialog of the kit (which has no dropdown menu): the
-end mode first, then the duration. The keys **15, 30, 45, 60 and 90 min**
+end mode first, then the duration. The keys **5, 15, 30, 45 and 60 min**
 start nothing: each only **fills** the field below them (and gives it the
 focus), so "15" can be corrected to "20" — the owner's choice of a starting
 point over a one-click start. The key matching the field reads as pressed.
-The field takes a **whole number of minutes from 1 to 600**, the core's own
+The field takes a **whole number of minutes from 0 to 600**, the core's own
 bounds (below), and its **Start** button or Enter starts the timer, replacing
-a running one (including one an alarm armed). Anything else (empty, 0, 601,
-2.5) leaves the button disabled and sends nothing; the field reads
-`customMinutes` (`components/sleepTimer.ts`), where both bounds live, shared
-with the alarm dialog. The field is empty at each opening. While a timer runs, **+15 min** and **Cancel** come first. The mode
+a running one (including one an alarm armed). **0 is a timer**, due at once:
+it is how "end of track" is asked for with less than a minute of the song
+left (the device then waits for the track to change, within the usual
+five-minute cap). Anything else (empty, 601, 2.5) leaves the button disabled
+and sends nothing; the field reads `customMinutes` (`components/sleepTimer.ts`),
+where both bounds live. The alarm dialog keeps its own minimum of 1
+(`ALARM_SLEEP_MIN`). The field is empty at each opening. While a timer runs, **+15 min** and **Cancel** come first. The mode
 is **remembered**: the menu opens on the mode of the last timer started
 **from the menu** (an alarm's own timer does not change it), which
 the core keeps in `state.json` (`settings.sleep_timer_mode`, default `fade`,
@@ -876,9 +886,9 @@ does not let through. The commands themselves, for a script:
     {"cmd":"ExtendSleepTimer","arg":15}
     {"cmd":"CancelSleepTimer"}
 
-`mode` is `immediate`, `fade` or `end_of_track`. `minutes` runs from 1 to
-600, the same bounds as an alarm's timer: a `SetSleepTimer` outside them is
-ignored (no timer, mode not remembered). `ExtendSleepTimer` with no timer
+`mode` is `immediate`, `fade` or `end_of_track`. `minutes` runs from 0 to
+600 (0 puts the deadline at now); an alarm's `sleep_after` stays 1 to 600. A
+`SetSleepTimer` outside the bounds is ignored (no timer, mode not remembered). `ExtendSleepTimer` with no timer
 running, or with 0, does nothing, and never leaves more than 600 minutes to
 run: past that it extends up to the ceiling only.
 

@@ -26,7 +26,7 @@
 
 mod explore;
 mod probe;
-mod store;
+pub(crate) mod store;
 #[cfg(test)]
 mod tests;
 
@@ -233,6 +233,12 @@ impl WebStreamingAdmin {
             env: Arc::new(env),
             shared: Arc::new(Shared::default()),
         }
+    }
+
+    /// The one place the table changes: the source half writes a refreshed
+    /// list's count through it.
+    pub(crate) fn store(&self) -> Arc<Store> {
+        self.store.clone()
     }
 
     /// Reads the shares again, in a task: never on the caller's thread (the
