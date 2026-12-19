@@ -485,7 +485,14 @@ impl<P: Player> Core<P> {
                 // arm with `pending_tens` at zero, so they pass through
                 // untouched. Zero is not a preset number, so no caller can mean
                 // "preset 0" here.
-                let n = tens.saturating_add(if n == 0 { 10 } else { n });
+                //
+                // A source may expose up to 255 numbers, so an offset can push
+                // the sum past what a preset number holds. Saturating would
+                // land on preset 255 — a wrong one; the selection is dropped
+                // instead (the offset and its overlay are already consumed).
+                let Some(n) = tens.checked_add(if n == 0 { 10 } else { n }) else {
+                    return Ok(());
+                };
                 self.retry_count = 0;
                 if let Some(action) = self.active_request(SourceReq::Select(n)).await? {
                     self.apply(action).await?;
@@ -1246,6 +1253,45 @@ mod tests {
         assert!(core.overlay_deadline().is_none());
         core.handle_command(Command::Select(3)).await.unwrap();
         assert!(source_calls.lock().unwrap().iter().any(|c| c.contains("Select(3)")));
+    }
+
+    #[tokio::test]
+    async fn tens_past_255_select_nothing() {
+        // With 255 presets the last decade's offset is 250. 250 + 6 used to
+        // saturate onto preset 255 — a wrong station, silently. It must
+        // select nothing; the offset is consumed either way.
+        let (mut core, _pc, source_calls, _rx, _d) = setup();
+        core.handle_source_update("radio", update_with_count(Some(255)));
+        let selects = || {
+            source_calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|c| c.contains("Select("))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        for _ in 0..25 {
+            core.handle_command(Command::Plus10).await.unwrap();
+        }
+        core.handle_command(Command::Select(6)).await.unwrap();
+        assert!(selects().is_empty(), "250 + 6 must select nothing: {:?}", selects());
+        assert!(core.overlay_deadline().is_none(), "the offset's overlay is consumed");
+
+        // Re-armed, 250 + 5 is exactly the last preset.
+        for _ in 0..25 {
+            core.handle_command(Command::Plus10).await.unwrap();
+        }
+        core.handle_command(Command::Select(5)).await.unwrap();
+        assert_eq!(selects().len(), 1);
+        assert!(selects()[0].contains("Select(255)"), "{:?}", selects());
+
+        // Key 0 is worth ten: 250 + 10 = 260, also nothing.
+        for _ in 0..25 {
+            core.handle_command(Command::Plus10).await.unwrap();
+        }
+        core.handle_command(Command::Select(0)).await.unwrap();
+        assert_eq!(selects().len(), 1, "250 + 10 must select nothing: {:?}", selects());
     }
 
     #[tokio::test]
