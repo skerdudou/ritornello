@@ -44,8 +44,9 @@ async fn main() -> Result<()> {
     let tool = Tool::new(&data, jobs.tool_gate())?;
     let _ = tool_cell.set(tool.clone());
     tokio::spawn(tool::schedule(tool.clone()));
-    // Ticked by the admin half after each save; the source half announces the
-    // new table to the core.
+    // Ticked by the store after each save (the admin half's changes, and the
+    // count a refresh of a playlist read); the source half announces the new
+    // table to the core.
     let (saved_tx, saved_rx) = tokio::sync::watch::channel(());
     let admin = admin::WebStreamingAdmin::new(
         data.clone(),
@@ -55,9 +56,12 @@ async fn main() -> Result<()> {
         saved_tx,
         admin::Environment::real(&data),
     );
+    // A playlist's range follows the list as last read: the source's
+    // refreshes write the count through the admin half's store.
+    let store = admin.store();
     ritornello_plugin_sdk::declare_runtime!()?
         .texts([("en", WEB_STREAMING_EN)])?
-        .source(source::WebStreamingSource::new(data, entries, Some(saved_rx)))?
+        .source(source::WebStreamingSource::new(data, entries, Some(saved_rx)).with_store(store))?
         .admin(admin)?
         .run()
         .await

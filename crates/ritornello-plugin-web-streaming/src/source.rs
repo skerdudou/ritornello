@@ -30,7 +30,13 @@
 //!   and declares the last number of the range.
 //! - A playlist's cache is refreshed in a background task (one at a time per
 //!   playlist); it never delays the select, and a failed refresh keeps the
-//!   old cache.
+//!   old cache. **The ranges are live**: a successful refresh writes the
+//!   count of playable videos it read through the admin half's store (its
+//!   lock, write and tick), only when it changed; the list's range then
+//!   grows or shrinks, the rows after it move, and the tick makes
+//!   `after_save` declare the new number of what plays, found by its
+//!   identity in the list as last read. mpv's m3u does not change: a video
+//!   it moves to is numbered by its place in the fresh list too.
 //! - A number that cannot play (past the last one, not cached, past what the
 //!   list now holds, bad link...) is refused without moving anything, and
 //!   next/prev step over it.
@@ -43,6 +49,7 @@
 
 use anyhow::Result;
 use ritornello_plugin_sdk::{Notification, SourceOutcome, SourcePlugin};
+use crate::admin::store::Store;
 use ritornello_plugin_web_streaming::download::CoverFetch;
 use ritornello_plugin_web_streaming::entries::{write_atomically, Entries, ListCache};
 use ritornello_plugin_web_streaming::entries::Entry;
@@ -51,7 +58,7 @@ use ritornello_plugin_web_streaming::numbering::{self, Layout};
 use ritornello_plugin_web_streaming::playcover::CoverCache;
 use ritornello_plugin_web_streaming::playfail::PlaybackFailure;
 use ritornello_plugin_web_streaming::state;
-use ritornello_plugin_web_streaming::ytdlp::{Kind, Video, Ytdlp};
+use ritornello_plugin_web_streaming::ytdlp::{playable_count, Kind, Video, Ytdlp};
 use ritornello_proto::{CoverRef, Preset, SourceAction, Text};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -111,10 +118,10 @@ fn video_identity(id: &str) -> serde_json::Value {
     serde_json::json!({ "kind": "video", "id": id })
 }
 
-/// What a list can play: available, and with an address fit to be written
-/// down.
+/// What a list can play (`Video::playable`, what `ytdlp::playable_count`
+/// counts).
 fn playable(videos: Vec<Video>) -> Vec<Video> {
-    videos.into_iter().filter(|v| v.available && v.play_url().is_some()).collect()
+    videos.into_iter().filter(Video::playable).collect()
 }
 
 /// A video preset's identity and address. YouTube's both come from the link;
@@ -138,6 +145,14 @@ fn list_of(link: &Link) -> Option<(String, String)> {
 fn cached_playable(data: &Path, entry: &Entry) -> Option<Vec<Video>> {
     let key = parse_link(&entry.url).ok()?.cache_key()?;
     Some(playable(ListCache::new(data).load(&key)?))
+}
+
+/// Where the video `identity` sits in the playable list of the playlist row
+/// known by `key`, as last read: what its number is counted from once a
+/// refresh moved it (the m3u mpv plays was written from an older read).
+fn offset_in_cache(data: &Path, key: &EntryKey, identity: &str) -> Option<usize> {
+    let cache_key = parse_link(&key.0).ok()?.cache_key()?;
+    playable(ListCache::new(data).load(&cache_key)?).iter().position(|v| v.identity() == identity)
 }
 
 /// The name of the video at `offset` of the list titled `title`: its own
@@ -258,6 +273,10 @@ pub struct WebStreamingSource {
     /// The playlists being refreshed right now: a second refresh of the same
     /// one is not started.
     refreshing: InFlight,
+    /// Where a refresh writes the count it read (`Store::set_playlist_count`:
+    /// the admin half's lock, write and tick). `None` only in tests that have
+    /// no admin half: the refresh then only replaces the cache.
+    store: Option<Arc<Store>>,
     /// Ticks after the admin half saved the table. `None` only in tests that
     /// have no admin half: `poll_notification` then waits forever, since
     /// `None` returned from it is terminal for the SDK.
@@ -316,6 +335,7 @@ impl WebStreamingSource {
             followed,
             playing: None,
             refreshing: InFlight::default(),
+            store: None,
             saved_rx,
             covers,
             fetch,
@@ -326,6 +346,13 @@ impl WebStreamingSource {
             #[cfg(test)]
             plans: Default::default(),
         }
+    }
+
+    /// Wires the admin half's store: each refresh of a list then writes the
+    /// count it read, and the ranges follow the list.
+    pub(crate) fn with_store(mut self, store: Arc<Store>) -> Self {
+        self.store = Some(store);
+        self
     }
 
     /// The video `identity` starts playing: its cover is looked for in the
@@ -371,23 +398,24 @@ impl WebStreamingSource {
             Some(i) => {
                 let entry = &snapshot.entry[i];
                 let span = *layout.span(i).expect("every row is laid out");
-                // Where in the row: mpv's place in the list that plays, else
-                // the followed video's place in the cached list, else its
-                // first video.
+                // Where in the row: the followed video's place in the list as
+                // last read (a refresh may have moved it: the ranges are
+                // live), else mpv's place in the list that plays, else the
+                // row's first video.
                 let here = self.playing.as_ref().filter(|p| p.key == followed.key);
-                let (offset, name) = match (entry.kind, here) {
-                    (Kind::Video, _) => (0, entry.title.clone()),
-                    (Kind::Playlist, Some(Playing { list: Some(list), at, .. })) => {
-                        (*at, list_video_name(&entry.title, list.get(*at), *at))
-                    }
-                    (Kind::Playlist, _) => {
+                let (offset, name) = match entry.kind {
+                    Kind::Video => (0, entry.title.clone()),
+                    Kind::Playlist => {
                         let videos = cached_playable(&self.data, entry).unwrap_or_default();
-                        let offset = followed
-                            .video
-                            .as_ref()
-                            .and_then(|id| videos.iter().position(|v| &v.identity() == id))
-                            .unwrap_or(0);
-                        (offset, list_video_name(&entry.title, videos.get(offset), offset))
+                        let found =
+                            followed.video.as_ref().and_then(|id| videos.iter().position(|v| &v.identity() == id));
+                        match (found, here) {
+                            (Some(o), _) => (o, list_video_name(&entry.title, videos.get(o), o)),
+                            (None, Some(Playing { list: Some(list), at, .. })) => {
+                                (*at, list_video_name(&entry.title, list.get(*at), *at))
+                            }
+                            (None, _) => (0, list_video_name(&entry.title, videos.first(), 0)),
+                        }
                     }
                 };
                 let n = declared(span.first, span.len, offset);
@@ -426,7 +454,7 @@ impl WebStreamingSource {
     }
 
     fn start_refresh(&self, (key, url): &(String, String)) {
-        start_refresh(&self.data, &self.refreshing, key, url);
+        start_refresh(&self.data, &self.refreshing, self.store.clone(), key, url);
     }
 
     /// One preset per number: a video row's title; for a list, each video's
@@ -693,20 +721,38 @@ impl WebStreamingSource {
 }
 
 /// Re-reads the playlist at `url` with the tool and replaces the cache under
-/// `key`. Any failure leaves the old cache untouched.
-pub async fn refresh_list(data: &Path, key: &str, url: &str, deadline: Duration) -> Result<()> {
+/// `key`; answers how many of its videos can play (`ytdlp::playable_count`).
+/// Any failure leaves the old cache untouched.
+pub async fn refresh_list(data: &Path, key: &str, url: &str, deadline: Duration) -> Result<usize> {
     let probe = Ytdlp::new(data).probe(url, deadline).await.map_err(|e| anyhow::anyhow!("{e:?}"))?;
     anyhow::ensure!(probe.kind == Kind::Playlist, "{url} did not answer with a playlist");
-    ListCache::new(data).store(key, &probe.entries)
+    ListCache::new(data).store(key, &probe.entries)?;
+    Ok(playable_count(&probe.entries))
 }
 
 /// Starts a refresh unless one is already running for this playlist. It never
 /// blocks the caller, and never touches what plays: mpv already has its m3u.
-fn start_refresh(data: &Path, in_flight: &InFlight, key: &str, url: &str) {
+///
+/// A successful one writes the count it read through `store` (live ranges:
+/// the list's range grows or shrinks and the rows after it move), which
+/// ticks the table to the source only when the count changed. A failed one
+/// changes neither the cache nor the count.
+fn start_refresh(data: &Path, in_flight: &InFlight, store: Option<Arc<Store>>, key: &str, url: &str) {
     let (data, key_owned, url) = (data.to_path_buf(), key.to_string(), url.to_string());
     spawn_single_flight(in_flight, key, async move {
-        if let Err(e) = refresh_list(&data, &key_owned, &url, REFRESH_DEADLINE).await {
-            tracing::warn!("refreshing playlist {url} failed, keeping the cached list: {e:#}");
+        let count = match refresh_list(&data, &key_owned, &url, REFRESH_DEADLINE).await {
+            Ok(count) => count,
+            Err(e) => {
+                tracing::warn!("refreshing playlist {url} failed, keeping the cached list: {e:#}");
+                return;
+            }
+        };
+        if let Some(store) = store {
+            let count = u32::try_from(count).unwrap_or(u32::MAX);
+            if let Err(e) = store.set_playlist_count(&key_owned, count).await {
+                // The cache is fresh; the range follows at the next refresh.
+                tracing::warn!("playlist {url}: count {count} not saved: {e:?}");
+            }
         }
     });
 }
@@ -812,15 +858,20 @@ impl SourcePlugin for WebStreamingSource {
                 if let Some((i, _)) = &found {
                     *at = *i;
                 }
-                found.map(|(i, v)| (i, v, key.clone(), title.clone(), declared(*first, *len, i)))
+                found.map(|(i, v)| (i, v, key.clone(), title.clone(), *first, *len))
             }
             _ => None,
         };
-        let Some((i, v, key, title, number, url)) =
-            found.and_then(|(i, v, key, title, number)| Some((i, v.clone(), key, title, number, v.play_url()?)))
+        let Some((i, v, key, title, (first, len), url)) =
+            found.and_then(|(i, v, key, title, first, len)| Some((i, v.clone(), key, title, (first, len), v.play_url()?)))
         else {
             return SourceOutcome::new(SourceAction::Noop);
         };
+        // The m3u was written from the list as read then; a refresh since
+        // may have moved this video in its range (live ranges): its place in
+        // the list as last read, else mpv's.
+        let i = offset_in_cache(&self.data, &key, &v.identity()).unwrap_or(i);
+        let number = declared(first, len, i);
         self.set_preset(number);
         self.followed = Some(Followed { key, video: Some(v.identity()) });
         self.look_for_cover(v.identity(), v.thumbnail_jpg.clone(), None);

@@ -22,7 +22,7 @@ use super::store::Store;
 use super::{keyed, Text, MAX_LINKS};
 use ritornello_plugin_web_streaming::entries::{Entries, Entry};
 use ritornello_plugin_web_streaming::link::{parse_lines, Link, LinkError};
-use ritornello_plugin_web_streaming::ytdlp::{Kind, PROBE_DEADLINE, ToolError, Video, Ytdlp};
+use ritornello_plugin_web_streaming::ytdlp::{playable_count, Kind, PROBE_DEADLINE, ToolError, Video, Ytdlp};
 use serde::Serialize;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -382,7 +382,7 @@ async fn probe_link(shared: &super::Shared, ytdlp: &Ytdlp, link: &Link) -> Resul
                     kind,
                     title: p.title,
                     channel: p.channel,
-                    count: (kind == Kind::Playlist).then(|| u32::try_from(p.entries.len()).unwrap_or(u32::MAX)),
+                    count: (kind == Kind::Playlist).then(|| u32::try_from(playable_count(&p.entries)).unwrap_or(u32::MAX)),
                     site: (!p.extractor.is_empty()).then_some(p.extractor),
                     identity,
                 });

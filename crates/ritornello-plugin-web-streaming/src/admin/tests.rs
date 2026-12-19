@@ -1218,3 +1218,71 @@ async fn a_download_of_a_moved_preset_is_stale() {
     );
     assert!(w.admin.get_data().await["jobs"].as_array().unwrap().is_empty(), "no job was queued");
 }
+
+// ---- a playlist's range follows the list as last read -----------------------
+
+impl World {
+    /// Counts the writes of `entries.toml` the store makes from now on.
+    fn count_writes(&mut self) -> Arc<std::sync::atomic::AtomicUsize> {
+        let writes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = writes.clone();
+        Arc::get_mut(&mut self.admin.store).unwrap().before_write = Some(Arc::new(move || {
+            seen.fetch_add(1, Ordering::SeqCst);
+        }));
+        writes
+    }
+}
+
+/// A video, a playlist read with two videos (numbers 2 and 3), a video
+/// (number 4).
+async fn video_list_video(w: &mut World) {
+    w.seed(vec![
+        entry(1, VIDEO, Kind::Video),
+        Entry { count: Some(2), ..entry(2, LIST, Kind::Playlist) },
+        entry(3, OTHER, Kind::Video),
+    ])
+    .await;
+}
+
+#[tokio::test]
+async fn a_refresh_that_grows_a_list_moves_the_rows_after_it() {
+    let mut w = world("exit 1").await;
+    video_list_video(&mut w).await;
+    let writes = w.count_writes();
+    assert_eq!(w.admin.store.set_playlist_count(LIST_ID, 4).await, Ok(true));
+    let disk = Entries::load(&w.data.join("entries.toml")).unwrap();
+    assert_eq!(disk.entry[1].count, Some(4), "the new count is on disk");
+    assert_eq!(disk, *w.entries.read().await, "the disk is the memory");
+    let layout = ritornello_plugin_web_streaming::numbering::layout(&disk);
+    assert_eq!(layout.span(2).unwrap().first, 6, "the video after the list moved from 4 to 6");
+    assert_eq!(writes.load(Ordering::SeqCst), 1, "written once");
+    assert!(w.saved.has_changed().unwrap(), "the source half is told");
+    assert_eq!(w.rows().await, [(1, VIDEO.to_string()), (2, LIST.to_string()), (3, OTHER.to_string())], "ranks unmoved");
+}
+
+#[tokio::test]
+async fn a_refresh_that_changes_nothing_writes_nothing() {
+    let mut w = world("exit 1").await;
+    video_list_video(&mut w).await;
+    let path = w.data.join("entries.toml");
+    let (text, mtime) = (std::fs::read_to_string(&path).unwrap(), std::fs::metadata(&path).unwrap().modified().unwrap());
+    let writes = w.count_writes();
+    // The same count, and a list the table does not hold.
+    assert_eq!(w.admin.store.set_playlist_count(LIST_ID, 2).await, Ok(false));
+    assert_eq!(w.admin.store.set_playlist_count("PLnotintable", 9).await, Ok(false));
+    assert_eq!(writes.load(Ordering::SeqCst), 0, "no write");
+    assert!(!w.saved.has_changed().unwrap(), "no tick");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), mtime);
+}
+
+#[tokio::test]
+async fn the_probe_counts_playable_videos_only() {
+    let with_unavailable = fixtures().join("playlist-with-unavailable.json");
+    let mut w = world(&format!("cat '{}'", with_unavailable.display())).await;
+    w.probe_all(LIST).await;
+    let rows = w.entries.read().await.entry.clone();
+    assert_eq!(rows.len(), 1);
+    // Seven entries, three of them private or deleted.
+    assert_eq!(rows[0].count, Some(4));
+}

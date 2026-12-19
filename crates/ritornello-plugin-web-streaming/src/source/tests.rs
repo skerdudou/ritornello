@@ -1481,3 +1481,92 @@ async fn a_reorder_follows_the_armed_video_of_a_list() {
     let o = source.play().await;
     assert_eq!(o.identity, playing("bbbbbbbbbbb"));
 }
+
+// ---- a playlist's range follows the list as last read -----------------------
+
+/// The playlist capture, its entries replaced by YouTube videos `(id, title)`:
+/// what a refresh reads.
+fn playlist_answer(dir: &Path, videos: &[(&str, &str)]) -> PathBuf {
+    let mut raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(fixtures().join("playlist.json")).unwrap()).unwrap();
+    let template = raw["entries"][0].clone();
+    raw["entries"] = videos
+        .iter()
+        .map(|(id, title)| {
+            let mut e = template.clone();
+            e["id"] = json!(id);
+            e["title"] = json!(title);
+            e["url"] = json!(watch(id));
+            e["thumbnails"] = json!([]);
+            e
+        })
+        .collect();
+    let path = dir.join("answer.json");
+    std::fs::write(&path, raw.to_string()).unwrap();
+    path
+}
+
+/// `ranged_table` wired to a store, as the admin half's: a refresh writes
+/// the list's count through it.
+fn ranged_with_store() -> (tempfile::TempDir, WebStreamingSource, Arc<AsyncRwLock<Entries>>) {
+    let (dir, source, table, tx) = saved_source(ranged_table());
+    ListCache::new(dir.path()).store("PLx", &three_videos()).unwrap();
+    let store = Arc::new(crate::admin::store::Store::new(dir.path().to_path_buf(), table.clone(), tx));
+    (dir, source.with_store(store), table)
+}
+
+async fn notice_within_5s(source: &mut WebStreamingSource) -> Option<Notification> {
+    tokio::time::timeout(Duration::from_secs(5), source.poll_notification()).await.expect("no notification")
+}
+
+#[tokio::test]
+async fn after_a_refresh_the_playing_video_keeps_its_name_and_takes_its_new_number() {
+    let (dir, mut source, table) = ranged_with_store();
+    // On the site, the list gained X before B.
+    let answer = playlist_answer(
+        dir.path(),
+        &[("aaaaaaaaaaa", "A"), ("xxxxxxxxxxx", "X"), ("bbbbbbbbbbb", "B"), ("ccccccccccc", "C")],
+    );
+    install_tool(dir.path(), &format!("cat '{}'", answer.display()));
+    let o = source.select(3).await; // B, the list's 2nd video
+    assert_eq!((o.preset, o.preset_count), (Some(3), Some(5)));
+    settle(&source).await;
+    let n = notice_within_5s(&mut source).await.unwrap();
+    assert_eq!((n.preset, n.preset_name.as_deref()), (Some(4), Some("B")), "B is now the list's 3rd video");
+    assert_eq!(n.preset_count, Some(6), "one number more");
+    assert!(n.identity.is_none() && n.status_text.is_none() && n.play_request.is_none(), "nothing that plays is touched");
+    assert_eq!(table.read().await.entry[1].count, Some(4));
+    assert_eq!(Entries::load(&dir.path().join("entries.toml")).unwrap().entry[1].count, Some(4));
+    assert_eq!(state::load(dir.path()), Some(4));
+    // mpv walks on in the m3u it was given (A, B, C): C is number 5 now.
+    let t = source.player_track(2).await;
+    assert_eq!((t.preset, t.preset_name.as_deref()), (Some(5), Some("C")));
+}
+
+#[tokio::test]
+async fn a_refresh_that_reads_the_same_count_ticks_nothing() {
+    let (dir, mut source, table) = ranged_with_store();
+    // Same number of playable videos: one more entry, but private.
+    let answer = playlist_answer(
+        dir.path(),
+        &[("aaaaaaaaaaa", "A"), ("bbbbbbbbbbb", "B"), ("ccccccccccc", "C"), ("ppppppppppp", "[Private video]")],
+    );
+    install_tool(dir.path(), &format!("cat '{}'", answer.display()));
+    source.select(3).await;
+    settle(&source).await;
+    assert_eq!(ListCache::new(dir.path()).load("PLx").unwrap().len(), 4, "the cache was refreshed");
+    assert_eq!(table.read().await.entry[1].count, Some(3));
+    assert!(!dir.path().join("entries.toml").exists(), "nothing written");
+    assert!(tokio::time::timeout(Duration::from_millis(300), source.poll_notification()).await.is_err(), "no tick");
+}
+
+#[tokio::test]
+async fn a_failed_refresh_changes_no_count() {
+    let (dir, mut source, table) = ranged_with_store();
+    install_tool(dir.path(), "echo 'yt-dlp: ERROR: boom' >&2; exit 1");
+    source.select(3).await;
+    settle(&source).await;
+    assert_eq!(table.read().await.entry[1].count, Some(3));
+    assert_eq!(ListCache::new(dir.path()).load("PLx"), Some(three_videos()));
+    assert!(tokio::time::timeout(Duration::from_millis(300), source.poll_notification()).await.is_err(), "no tick");
+}
