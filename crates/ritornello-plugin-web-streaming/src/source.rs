@@ -674,16 +674,19 @@ impl WebStreamingSource {
     /// Next or previous number, as the radio does: one number means nothing
     /// to do (replaying would restart the same video, audibly); stopped
     /// moves the armed number without playing. Inside the range of the list
-    /// that plays, mpv moves in its own list; at its first or last video the
-    /// number before or after it plays. A number that cannot play is stepped
+    /// that plays, mpv moves in its own list, past a capped range's last
+    /// number too; at its first or last video the number before or after it
+    /// plays. A number that cannot play is stepped
     /// over, in the same direction (wrapping over `1..=last`), with the rest
     /// of its row when the refusal is the row's; if none can play, nothing
     /// moves and the first refusal is said.
     async fn step(&mut self, forward: bool) -> SourceOutcome {
-        if let Some(Playing { list: Some(list), at, len, .. }) = &self.playing {
-            // The last numbered video is the range's, or the list's when it
-            // holds fewer than its range (a count read before it shrank).
-            let inside = if forward { at + 1 < list.len().min(*len as usize) } else { *at > 0 };
+        if let Some(Playing { list: Some(list), at, .. }) = &self.playing {
+            // The whole list that plays, not only its numbered videos: those
+            // past a capped range are reached by Next and Prev (they declare
+            // the range's last number), and the row is left only after the
+            // list's last video.
+            let inside = if forward { at + 1 < list.len() } else { *at > 0 };
             if inside {
                 return SourceOutcome::new(if forward { SourceAction::PlayerNext } else { SourceAction::PlayerPrev });
             }

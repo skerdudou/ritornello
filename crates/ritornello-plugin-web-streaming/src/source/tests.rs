@@ -1376,18 +1376,19 @@ async fn a_video_past_the_cap_plays_but_declares_the_last_number_of_the_range() 
     assert_eq!((o.preset, o.preset_count), (Some(200), Some(255)));
     let o = f.source.player_track(253).await;
     assert_eq!((o.preset, o.preset_name.as_deref()), (Some(254), Some("V253")));
-    // The last numbered video is the range's edge: next leaves the list,
-    // though mpv's m3u goes on.
+    // Final review: the last numbered video is not the list's last; next
+    // walks on in mpv's m3u, to the videos past the cap, rather than leave.
     let o = f.source.next().await;
-    assert_eq!((o.preset, o.identity), (Some(255), playing("zzzzzzzzzzz")));
-    f.source.select(254).await;
+    assert_eq!(o.action, SourceAction::PlayerNext, "next reaches the videos past the cap");
     for i in [254, 299] {
         let o = f.source.player_track(i).await;
         assert_eq!(o.identity, playing(&format!("v{i:010}")), "it plays");
         assert_eq!(o.preset, Some(254), "{i}: the last number of the range");
         assert_eq!(o.preset_name, Some(format!("V{i}")));
     }
-    // Past the cap, next leaves the list for the next row.
+    // Past the cap, previous walks back in the list too.
+    assert_eq!(f.source.prev().await.action, SourceAction::PlayerPrev);
+    // At the list's last video, next leaves the list for the next row.
     let o = f.source.next().await;
     assert_eq!(o.preset, Some(255));
     assert_eq!(o.identity, playing("zzzzzzzzzzz"));
