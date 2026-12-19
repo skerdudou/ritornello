@@ -1,7 +1,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import SleepTimerKey from './SleepTimerKey.vue'
-import { customMinutes, formatRemaining, remainingSeconds } from './sleepTimer'
+import { customMinutes, deviceNowMs, formatRemaining, remainingSeconds } from './sleepTimer'
 import { resetCatalog } from '../composables/useCatalog'
 import type { PlayerPayload, SleepMode, SleepTimerState } from '../types'
 
@@ -210,6 +210,21 @@ describe('SleepTimerKey', () => {
     expect(key(w).attributes('aria-label')).toContain('29:59')
   })
 
+  it("the countdown follows the device clock, not the browser's", () => {
+    // The Pi has no RTC: its clock was 23 s ahead of the browser's here. The
+    // deadline is a device instant, so it is read against the device's clock.
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW_S * 1000)
+    const browserNow = Date.now()
+    const deviceNow = browserNow + 23_000
+    const w = mountKey(payload({
+      device_unix_ms: deviceNow,
+      received_at_ms: browserNow,
+      sleep_timer: timer({ ends_at_unix_s: deviceNow / 1000 + 120 }),
+    }))
+    expect(key(w).text()).toContain('02:00')
+  })
+
   it('shows only the icon while no timer runs', () => {
     const w = mountKey(payload())
     expect(key(w).text()).toBe('')
@@ -249,6 +264,21 @@ describe('SleepTimerKey', () => {
     const w = mountKey(payload({ sleep_timer: timer({ ends_at_unix_s: NOW_S + 300, phase: 'waiting_end_of_track' }) }))
     expect(key(w).text()).toContain('sleep_timer_waiting')
     expect(key(w).text()).not.toContain('05:00')
+  })
+})
+
+describe('deviceNowMs', () => {
+  it('is the device clock at receipt plus the time elapsed since', () => {
+    const s = payload({ device_unix_ms: 1_000_000, received_at_ms: 500 })
+    expect(deviceNowMs(s, 500)).toBe(1_000_000)
+    expect(deviceNowMs(s, 3_500)).toBe(1_003_000)
+  })
+
+  it("falls back to the browser's clock when either stamp is absent", () => {
+    expect(deviceNowMs(null, 42)).toBe(42)
+    expect(deviceNowMs(payload(), 42)).toBe(42)
+    expect(deviceNowMs(payload({ device_unix_ms: 1_000_000 }), 42)).toBe(42)
+    expect(deviceNowMs(payload({ received_at_ms: 5 }), 42)).toBe(42)
   })
 })
 

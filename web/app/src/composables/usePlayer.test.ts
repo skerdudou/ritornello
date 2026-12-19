@@ -122,6 +122,27 @@ describe('usePlayer', () => {
     expect(stream.closed).toBe(true)
   })
 
+  it('stamps each frame with the time of its receipt', () => {
+    // The page needs it to carry the device clock forward between frames.
+    FakeEventSource.instances = []
+    vi.stubGlobal('EventSource', FakeEventSource)
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_700_000_000_000)
+      const { state: current, ouvre } = usePlayer()
+      ouvre()
+      const stream = FakeEventSource.instances[0]!
+      stream.push({ ...state(), device_unix_ms: 42 })
+      expect(current.value?.received_at_ms).toBe(1_700_000_000_000)
+      expect(current.value?.device_unix_ms).toBe(42)
+      vi.setSystemTime(1_700_000_005_000)
+      stream.push(state())
+      expect(current.value?.received_at_ms).toBe(1_700_000_005_000)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps the previous display on an unreadable frame', () => {
     // Emptying the screen because a frame is corrupt would be more misleading
     // than leaving the previous track one second too long.
