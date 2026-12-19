@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Button, Input, ReorderHandle, ReorderList } from '@ritornello/ui'
-import { ref, watch } from 'vue'
-import { faultText, videoCount, type Entry, type ProbeLine, type T } from './data'
+import { computed, ref, watch } from 'vue'
+import { faultText, numberRanges, videoCount, type Entry, type ProbeLine, type T } from './data'
 
 const props = defineProps<{
   t: T
@@ -37,7 +37,7 @@ const emit = defineEmits<{
 
 // Every action names the preset by its number **and** its address: the plugin
 // refuses (`stale`) one that no longer matches its table. Reordering: the
-// preset **is** the position, so moving a row changes its number. The handle
+// preset is the rank, so moving a row changes the numbers it takes. The handle
 // grabs a row, finger and mouse alike; ▲▼ are the keyboard path. `to` is the
 // 1-based position the preset ends at. A drop names its row by the `item` the
 // drag list hands over, never by `entries[from]`: a poll during the drag
@@ -48,6 +48,17 @@ const emit = defineEmits<{
 
 // The title field holds a draft of its own while it has focus: a read that
 // arrives meanwhile (the page polls) must not overwrite what is being typed.
+// A row's preset is only its rank: the numbers it takes (a playlist takes one
+// per video) are derived from the whole table, as the plugin derives them.
+const ranges = computed(() => numberRanges(props.entries))
+
+/** "7", or "2–13" for a playlist. */
+function rangeText(i: number): string {
+  const r = ranges.value[i]
+  if (!r) return ''
+  return r.first === r.last ? String(r.first) : `${r.first}–${r.last}`
+}
+
 const focused = ref<string | null>(null)
 const draft = ref('')
 
@@ -114,7 +125,7 @@ function onEnter(e: Entry, ev: KeyboardEvent): void {
       <thead class="text-muted-foreground max-md:hidden">
         <tr>
           <th class="w-8" />
-          <th class="w-12 text-left font-normal">{{ t('col_num') }}</th>
+          <th class="w-24 text-left font-normal">{{ t('col_num') }}</th>
           <th class="text-left font-normal">{{ t('col_title') }}</th>
           <th class="w-28" />
         </tr>
@@ -143,9 +154,9 @@ function onEnter(e: Entry, ev: KeyboardEvent): void {
               @change="emit('toggle', r.url)"
             />
           </td>
-          <td class="tabular-nums text-muted-foreground max-md:order-1 max-md:mr-auto">
+          <td class="whitespace-nowrap tabular-nums text-muted-foreground max-md:order-1 max-md:mr-auto">
             <ReorderHandle class="pr-1" :title="t('reorder_hint')" />
-            <span data-entry-num>{{ r.preset }}</span>
+            <span data-entry-num>{{ rangeText(i) }}</span>
           </td>
           <td class="py-1 pr-2 max-md:order-3 max-md:basis-full max-md:p-0">
             <Input
@@ -163,6 +174,7 @@ function onEnter(e: Entry, ev: KeyboardEvent): void {
               <template v-if="r.site"><span data-entry-site>{{ r.site }}</span> · </template>
               {{ r.kind === 'playlist' ? t('kind_playlist') : t('kind_video') }}
               <template v-if="r.kind === 'playlist' && r.count != null"> · {{ videoCount(t, r.count) }}</template>
+              <template v-if="ranges[i]?.unnumbered"> · <span data-entry-unnumbered>{{ t('range_unnumbered', { n: ranges[i]!.unnumbered }) }}</span></template>
               <template v-if="r.channel"> · {{ r.channel }}</template>
             </span>
           </td>

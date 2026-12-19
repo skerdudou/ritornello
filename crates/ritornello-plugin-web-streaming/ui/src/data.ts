@@ -476,6 +476,34 @@ export function rowTitle(t: T, rows: JobRow[], i: number): string {
   return t('untitled_track', { n: i - first + 1 })
 }
 
+/** The core's ceiling on numbers (`numbering::MAX_NUMBER`). */
+const MAX_NUMBER = 255
+
+/** The numbers one row takes: `first` to `last`, and the videos left without one. */
+export interface NumberRange {
+  first: number
+  last: number
+  unnumbered: number
+}
+
+/**
+ * Every row's numbers, rows in rank order. The twin of `numbering::layout` in
+ * the plugin: a video takes one number, a playlist one per video as last read
+ * (one when never read or read empty), and a playlist that would overrun 255
+ * is cut short so that every later row keeps a number. Change both together.
+ */
+export function numberRanges(rows: { kind: Kind; count?: number | null }[]): NumberRange[] {
+  let used = 0
+  return rows.map((row, rank) => {
+    const size = row.kind === 'video' ? 1 : Math.max(row.count ?? 0, 1)
+    const rowsAfter = rows.length - 1 - rank
+    const len = Math.max(0, Math.min(size, MAX_NUMBER - used - rowsAfter))
+    const range = { first: used + 1, last: used + len, unnumbered: size - len }
+    used += len
+    return range
+  })
+}
+
 /** "1 video", "12 videos". */
 export function videoCount(t: T, count: number): string {
   return count === 1 ? t('count_videos_one') : t('count_videos', { count })

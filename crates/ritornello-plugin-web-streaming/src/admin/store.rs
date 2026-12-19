@@ -87,7 +87,7 @@ impl Store {
         }
         let table = Entries { entry: rows };
         table.validate().map_err(|e| match e {
-            // Positions only run past 99 (or 255, saturated): one preset too many.
+            // Positions only run past 255 (saturated): one preset too many.
             ValidationError::PresetOutOfRange { .. } => keyed("too_many_entries"),
             ValidationError::DuplicatePreset { preset } => keyed_with("duplicate_preset", "preset", preset),
         })?;

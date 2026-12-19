@@ -447,16 +447,26 @@ async fn the_same_link_twice_in_one_send_is_added_once() {
 }
 
 #[tokio::test]
-async fn the_hundredth_is_a_table_full_line() {
+async fn the_256th_is_a_table_full_line() {
     let mut w = world(&answering()).await;
-    // 99 distinct videos: an 11-character id each.
-    let rows: Vec<Entry> = (1..=99u8).map(|i| entry(i, &format!("https://www.youtube.com/watch?v=video{i:06}"), Kind::Video)).collect();
+    // 255 distinct videos: an 11-character id each.
+    let rows: Vec<Entry> = (1..=255u8).map(|i| entry(i, &format!("https://www.youtube.com/watch?v=video{i:06}"), Kind::Video)).collect();
     w.seed(rows).await;
     let d = w.probe_all(VIDEO).await;
     let line = &lines(&d)[0];
     assert_eq!((line["state"].clone(), line["code"].clone()), (json!("error"), json!("table_full")));
-    assert_eq!(w.entries.read().await.entry.len(), 99);
+    assert_eq!(w.entries.read().await.entry.len(), 255);
     assert!(!w.saved.has_changed().unwrap());
+}
+
+#[tokio::test]
+async fn the_255th_row_is_accepted() {
+    let mut w = world(&answering()).await;
+    let rows: Vec<Entry> = (1..=254u8).map(|i| entry(i, &format!("https://www.youtube.com/watch?v=video{i:06}"), Kind::Video)).collect();
+    w.seed(rows).await;
+    let d = w.probe_all(VIDEO).await;
+    assert!(lines(&d).is_empty(), "an added link's line goes: {d:?}");
+    assert_eq!(w.entries.read().await.entry.len(), 255);
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
-  emptyData, faultText, parseClockMs, playFailureText, runtimeErrorText, stateText, targetText, updateErrorText,
+  emptyData, faultText, numberRanges, parseClockMs, playFailureText, runtimeErrorText, stateText, targetText, updateErrorText,
   videoCount, workInProgress,
 } from './data'
 import { CATALOG, state } from './harness'
@@ -180,5 +180,46 @@ describe('playFailureText', () => {
 
   it('reads a code a newer plugin may add as yt-dlp\'s own failure', () => {
     expect(playFailureText(t, 'brand_new')).toBe(playFailureText(t, 'ytdlp_failed'))
+  })
+})
+
+describe('numberRanges', () => {
+  const video = { kind: 'video' as const, count: null }
+  const playlist = (count: number | null | undefined) => ({ kind: 'playlist' as const, count })
+
+  it('gives a playlist one number per video, and the rows after it the numbers beyond', () => {
+    expect(numberRanges([video, playlist(12), video])).toEqual([
+      { first: 1, last: 1, unnumbered: 0 },
+      { first: 2, last: 13, unnumbered: 0 },
+      { first: 14, last: 14, unnumbered: 0 },
+    ])
+  })
+
+  it('cuts a playlist short so that every later row keeps a number', () => {
+    expect(numberRanges([playlist(300), video, video])).toEqual([
+      { first: 1, last: 253, unnumbered: 47 },
+      { first: 254, last: 254, unnumbered: 0 },
+      { first: 255, last: 255, unnumbered: 0 },
+    ])
+  })
+
+  it('lets the earlier of two capped playlists win', () => {
+    expect(numberRanges([playlist(200), playlist(200)])).toEqual([
+      { first: 1, last: 200, unnumbered: 0 },
+      { first: 201, last: 255, unnumbered: 145 },
+    ])
+  })
+
+  it('gives a playlist never read, or read empty, one number', () => {
+    for (const count of [null, undefined, 0]) {
+      expect(numberRanges([playlist(count), video]), String(count)).toEqual([
+        { first: 1, last: 1, unnumbered: 0 },
+        { first: 2, last: 2, unnumbered: 0 },
+      ])
+    }
+  })
+
+  it('has nothing to say of no rows', () => {
+    expect(numberRanges([])).toEqual([])
   })
 })
