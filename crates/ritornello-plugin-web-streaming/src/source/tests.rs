@@ -124,17 +124,17 @@ async fn select_on_a_playlist_writes_only_available_videos_to_the_m3u() {
     assert_eq!(o.identity, playing("aaaaaaaaaaa"));
     assert_eq!(o.location, Some(watch("aaaaaaaaaaa")));
     assert_eq!(o.preset, Some(2));
-    assert_eq!(o.preset_name.as_deref(), Some("A list"));
+    assert_eq!(o.preset_name.as_deref(), Some("A"), "the number names its video, not the list");
     assert_eq!(o.status_text, Some(video_title("A")));
 }
 
 #[tokio::test]
 async fn player_track_names_the_video_being_played() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
+    let mut f = Fixture::new(vec![list_entry(1)]);
     // The unavailable entry comes first: the m3u is [a, b], so mpv's index 1
     // is b, whereas the cache's own position 1 would be a.
     f.cache("PLx", &[vid("gone0000000", "Gone", false), vid("aaaaaaaaaaa", "A", true), vid("bbbbbbbbbbb", "B", true)]);
-    f.source.select(2).await;
+    f.source.select(1).await;
 
     let o = f.source.player_track(1).await;
     assert_eq!(o.action, SourceAction::Noop);
@@ -202,12 +202,12 @@ async fn a_tool_path_that_is_not_utf8_is_not_played() {
 
 #[tokio::test]
 async fn a_playlist_not_cached_yet_or_without_playable_video_plays_nothing() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
-    let o = f.source.select(2).await;
+    let mut f = Fixture::new(vec![list_entry(1)]);
+    let o = f.source.select(1).await;
     assert!(!is_play(&o.action));
     assert_eq!(catalogue_knows(&o), "list_not_cached");
     f.cache("PLx", &[vid("gone0000000", "Gone", false)]);
-    let o = f.source.select(2).await;
+    let o = f.source.select(1).await;
     assert!(!is_play(&o.action));
     assert_eq!(catalogue_knows(&o), "list_empty");
     assert!(!f.dir.path().join("playlist.m3u").exists());
@@ -225,10 +225,11 @@ async fn an_unreadable_link_in_a_preset_is_refused_not_played() {
 
 #[tokio::test]
 async fn next_and_prev_walk_mpvs_own_list_while_a_playlist_plays() {
-    let mut f = Fixture::new(vec![video_entry(1), list_entry(2)]);
+    let mut f = Fixture::new(vec![video_entry(1), Entry { count: Some(2), ..list_entry(2) }]);
     f.cache("PLx", &[vid("aaaaaaaaaaa", "A", true), vid("bbbbbbbbbbb", "B", true)]);
     f.source.select(2).await;
     assert_eq!(f.source.next().await.action, SourceAction::PlayerNext);
+    f.source.select(3).await;
     assert_eq!(f.source.prev().await.action, SourceAction::PlayerPrev);
 }
 
@@ -240,8 +241,10 @@ async fn next_and_prev_move_to_the_adjacent_preset_on_a_single_video() {
     let o = f.source.next().await;
     assert!(is_play(&o.action));
     assert_eq!(o.preset, Some(2));
-    let o = f.source.prev().await; // playlist playing: mpv's own list
-    assert_eq!(o.action, SourceAction::PlayerPrev);
+    // On the list's first (and only) video, prev leaves it for number 1.
+    let o = f.source.prev().await;
+    assert!(is_play(&o.action));
+    assert_eq!(o.preset, Some(1));
 }
 
 #[tokio::test]
@@ -261,7 +264,7 @@ async fn stopped_next_moves_the_armed_preset_without_playing_and_play_starts_it(
     let o = f.source.next().await;
     assert_eq!(o.action, SourceAction::Noop);
     assert_eq!(o.preset, Some(2));
-    assert_eq!(o.preset_name.as_deref(), Some("A list"));
+    assert_eq!(o.preset_name.as_deref(), Some("A"));
     assert!(o.armed.is_some());
     assert_eq!(o.identity, Some(IdentityUpdate::Nothing));
     let o = f.source.play().await;
@@ -289,10 +292,17 @@ async fn stop_keeps_the_preset_armed_and_deactivate_forgets_it() {
 
 #[tokio::test]
 async fn activate_plays_the_armed_preset_or_the_first_one_that_exists() {
-    let mut f = Fixture::new(vec![video_entry(3)]);
+    let other = Entry { url: watch("aaaaaaaaaaa"), title: "Other".into(), ..video_entry(7) };
+    let mut f = Fixture::new(vec![video_entry(3), other]);
+    f.source.set_preset(2);
     let o = f.source.activate().await;
     assert!(is_play(&o.action));
-    assert_eq!(o.preset, Some(3));
+    assert_eq!(o.preset, Some(2), "the armed number");
+    // A number that no longer exists: number 1.
+    f.source.set_preset(9);
+    let o = f.source.activate().await;
+    assert!(is_play(&o.action));
+    assert_eq!(o.preset, Some(1));
     let mut empty = Fixture::new(vec![]);
     let o = empty.source.activate().await;
     assert_eq!(o.action, SourceAction::Noop);
@@ -301,9 +311,10 @@ async fn activate_plays_the_armed_preset_or_the_first_one_that_exists() {
 
 #[tokio::test]
 async fn the_presets_are_listed_by_number() {
+    // Ranks 1 and 5: numbers 1 and 2, in rank order.
     let mut f = Fixture::new(vec![list_entry(5), video_entry(1)]);
     let names: Vec<(u8, String)> = f.source.list_presets().await.into_iter().map(|p| (p.index, p.name)).collect();
-    assert_eq!(names, vec![(1, "Never gonna".to_string()), (5, "A list".to_string())]);
+    assert_eq!(names, vec![(1, "Never gonna".to_string()), (2, "A list 1".to_string())]);
 }
 
 #[tokio::test]
@@ -312,10 +323,10 @@ async fn a_saved_table_is_announced_with_its_count_and_names() {
     let (tx, rx) = tokio::sync::watch::channel(());
     let entries = Arc::new(AsyncRwLock::new(Entries::default()));
     let mut source = WebStreamingSource::new(dir.path().to_path_buf(), entries.clone(), Some(rx));
-    entries.write().await.entry = vec![video_entry(4)];
+    entries.write().await.entry = vec![video_entry(4), Entry { count: Some(3), ..list_entry(9) }];
     tx.send(()).unwrap();
     let n = source.poll_notification().await.unwrap();
-    assert_eq!(n.preset_count, Some(4));
+    assert_eq!(n.preset_count, Some(4), "one number for the video, three for the list");
     assert_eq!(n.presets.unwrap()[0].name, "Never gonna");
     assert!(n.identity.is_none() && n.status_text.is_none() && n.play_request.is_none());
 }
@@ -388,24 +399,24 @@ fn armed_identity(o: &SourceOutcome) -> Option<serde_json::Value> {
 
 #[tokio::test]
 async fn two_refreshes_of_one_playlist_run_the_tool_once() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
+    let mut f = Fixture::new(vec![list_entry(1)]);
     f.cache("PLx", &[vid("aaaaaaaaaaa", "A", true)]);
     install_counting_tool(f.dir.path());
-    f.source.select(2).await;
-    f.source.select(2).await;
+    f.source.select(1).await;
+    f.source.select(1).await;
     settle(&f.source).await;
     assert_eq!(calls(f.dir.path()), 1, "the second refresh found the first one running");
     // Once it is over, a new one may start.
-    f.source.select(2).await;
+    f.source.select(1).await;
     settle(&f.source).await;
     assert_eq!(calls(f.dir.path()), 2);
 }
 
 #[tokio::test]
 async fn a_playlist_that_is_not_cached_or_empty_is_fetched_in_the_background() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
+    let mut f = Fixture::new(vec![list_entry(1)]);
     install_counting_tool(f.dir.path());
-    f.source.select(2).await; // not cached
+    f.source.select(1).await; // not cached
     settle(&f.source).await;
     assert_eq!(calls(f.dir.path()), 1);
     assert_eq!(ListCache::new(f.dir.path()).load("PLx").unwrap().len(), 12, "and the cache is filled");
@@ -413,20 +424,20 @@ async fn a_playlist_that_is_not_cached_or_empty_is_fetched_in_the_background() {
 
 #[tokio::test]
 async fn a_playlist_with_nothing_playable_is_fetched_in_the_background() {
-    let mut g = Fixture::new(vec![list_entry(2)]);
+    let mut g = Fixture::new(vec![list_entry(1)]);
     g.cache("PLx", &[vid("gone0000000", "Gone", false)]);
     install_counting_tool(g.dir.path());
-    g.source.select(2).await;
+    g.source.select(1).await;
     settle(&g.source).await;
     assert_eq!(calls(g.dir.path()), 1);
 }
 
 #[tokio::test]
 async fn a_select_that_plays_a_playlist_refreshes_it_after_the_fact() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
+    let mut f = Fixture::new(vec![list_entry(1)]);
     f.cache("PLx", &[vid("aaaaaaaaaaa", "A", true)]);
     install_counting_tool(f.dir.path());
-    let o = f.source.select(2).await;
+    let o = f.source.select(1).await;
     assert!(is_play(&o.action), "the select did not wait for the tool");
     settle(&f.source).await;
     assert_eq!(calls(f.dir.path()), 1);
@@ -452,7 +463,7 @@ async fn stepping_over_a_playlist_that_is_not_cached_fetches_it() {
 
 #[tokio::test]
 async fn ids_from_outside_are_validated_before_the_m3u_the_identity_and_player_track() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
+    let mut f = Fixture::new(vec![list_entry(1)]);
     f.cache(
         "PLx",
         &[
@@ -463,7 +474,7 @@ async fn ids_from_outside_are_validated_before_the_m3u_the_identity_and_player_t
             vid("bbbbbbbbbbb", "B", true),
         ],
     );
-    let o = f.source.select(2).await;
+    let o = f.source.select(1).await;
     let m3u = std::fs::read_to_string(f.dir.path().join("playlist.m3u")).unwrap();
     assert_eq!(m3u, format!("ytdl://{}\nytdl://{}\n", watch("aaaaaaaaaaa"), watch("bbbbbbbbbbb")));
     assert_eq!(o.identity, playing("aaaaaaaaaaa"));
@@ -474,7 +485,7 @@ async fn ids_from_outside_are_validated_before_the_m3u_the_identity_and_player_t
     assert_eq!(ritornello_plugin_web_streaming::link::watch_url_of("a&b=cdefghi"), None);
     // A list of nothing but bad ids is empty, not a file of garbage.
     f.cache("PLx", &[vid("ab\ncdefghi", "Newline", true)]);
-    let o = f.source.select(2).await;
+    let o = f.source.select(1).await;
     assert!(!is_play(&o.action));
     assert_eq!(catalogue_knows(&o), "list_empty");
 }
@@ -526,9 +537,9 @@ async fn when_no_other_preset_can_play_nothing_moves_and_the_refusal_is_said() {
 
 #[tokio::test]
 async fn a_playlist_in_the_m3u_does_not_move_when_its_cache_is_replaced() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
+    let mut f = Fixture::new(vec![list_entry(1)]);
     f.cache("PLx", &[vid("aaaaaaaaaaa", "A", true), vid("bbbbbbbbbbb", "B", true)]);
-    f.source.select(2).await;
+    f.source.select(1).await;
     // A refresh lands a different list for the same id.
     f.cache("PLx", &[vid("ccccccccccc", "C", true), vid("ddddddddddd", "D", true), vid("eeeeeeeeeee", "E", true)]);
     let o = f.source.player_track(1).await;
@@ -597,8 +608,8 @@ async fn the_armed_identity_of_a_playlist_is_the_video_that_would_play() {
     assert_eq!(played.identity, playing("aaaaaaaaaaa"));
 
     // Not cached: nothing is armed.
-    let mut g = Fixture::new(vec![list_entry(2)]);
-    g.source.set_preset(2);
+    let mut g = Fixture::new(vec![list_entry(1)]);
+    g.source.set_preset(1);
     let o = g.source.stop().await;
     assert!(o.armed.is_none());
     assert_eq!(o.identity, Some(IdentityUpdate::Nothing));
@@ -665,29 +676,31 @@ fn a_current_preset_missing_from_the_table_with_every_other_refused_returns_and_
 
 #[test]
 fn a_current_preset_missing_from_the_table_still_reaches_the_one_that_can_play() {
-    // Forward from 3: 4 is refused, then the walk wraps to 2.
-    let (o, preset) = step_from_absent(vec![video_entry(2), list_entry(4)], 3, true);
+    // Two numbers, the current one (3) past them. Forward: wraps to 1,
+    // refused, then 2.
+    let (o, preset) = step_from_absent(vec![list_entry(1), video_entry(2)], 3, true);
     assert!(o.armed.is_some(), "stopped: armed, not played");
     assert_eq!((o.preset, preset), (Some(2), 2));
-    // Backward from 3: 2 plays at once.
-    let (o, _) = step_from_absent(vec![video_entry(2), list_entry(4)], 3, false);
+    // Backward: the last number, 2, at once.
+    let (o, _) = step_from_absent(vec![list_entry(1), video_entry(2)], 3, false);
     assert_eq!(o.preset, Some(2));
-    // Backward from 3 where the near one is refused: 2 refused, wraps to 4.
-    let (o, preset) = step_from_absent(vec![list_entry(2), video_entry(4)], 3, false);
-    assert_eq!((o.preset, preset), (Some(4), 4));
+    // Backward where the last one is refused: 2 refused, then 1.
+    let (o, preset) = step_from_absent(vec![video_entry(1), list_entry(2)], 3, false);
+    assert_eq!((o.preset, preset), (Some(1), 1));
     assert!(o.armed.is_some());
 }
 
 #[test]
 fn the_bound_still_lets_sparse_tables_and_a_lone_preset_behave() {
+    // Sparse ranks 1 and 99 are numbers 1 and 2.
     let Fixture { dir, mut source } = Fixture::new(vec![video_entry(1), video_entry(99)]);
     let (a, b, c) = within_5s(async move {
-        let a = source.next().await.preset; // 1 -> 99
-        let b = source.next().await.preset; // 99 -> 1
-        let c = source.prev().await.preset; // 1 -> 99
+        let a = source.next().await.preset; // 1 -> 2
+        let b = source.next().await.preset; // 2 -> 1
+        let c = source.prev().await.preset; // 1 -> 2
         (a, b, c)
     });
-    assert_eq!((a, b, c), (Some(99), Some(1), Some(99)));
+    assert_eq!((a, b, c), (Some(2), Some(1), Some(2)));
     drop(dir);
 
     // A lone playable preset, and it is the current one: still nothing to do.
@@ -777,9 +790,9 @@ async fn a_web_video_plays_its_link_under_its_extractor_and_id() {
 
 #[tokio::test]
 async fn a_web_playlist_writes_each_entry_s_own_address_and_names_it_by_extractor_and_id() {
-    let mut f = Fixture::new(vec![album_entry(3)]);
+    let mut f = Fixture::new(vec![album_entry(1)]);
     f.cache(&album_key(), &album_videos(|_| {}));
-    let o = f.source.select(3).await;
+    let o = f.source.select(1).await;
     let m3u = std::fs::read_to_string(f.dir.path().join("playlist.m3u")).unwrap();
     let lines: Vec<&str> = m3u.lines().collect();
     assert_eq!(lines.len(), 22);
@@ -799,7 +812,7 @@ async fn a_web_playlist_writes_each_entry_s_own_address_and_names_it_by_extracto
 
 #[tokio::test]
 async fn a_trapped_entry_address_is_dropped_before_the_m3u_and_the_index_space_is_the_m3u_s() {
-    let mut f = Fixture::new(vec![album_entry(3)]);
+    let mut f = Fixture::new(vec![album_entry(1)]);
     f.cache(
         &album_key(),
         &album_videos(|raw| {
@@ -807,7 +820,7 @@ async fn a_trapped_entry_address_is_dropped_before_the_m3u_and_the_index_space_i
             raw["entries"][2]["url"] = "file:///etc/passwd".into();
         }),
     );
-    let o = f.source.select(3).await;
+    let o = f.source.select(1).await;
     let m3u = std::fs::read_to_string(f.dir.path().join("playlist.m3u")).unwrap();
     assert_eq!(m3u.lines().count(), 20, "{m3u}");
     assert!(!m3u.contains("EXTINF") && !m3u.contains("file:"), "{m3u}");
@@ -820,13 +833,13 @@ async fn a_trapped_entry_address_is_dropped_before_the_m3u_and_the_index_space_i
 
 #[tokio::test]
 async fn a_web_playlist_is_refreshed_from_its_own_link_under_its_own_key() {
-    let mut f = Fixture::new(vec![album_entry(3)]);
+    let mut f = Fixture::new(vec![album_entry(1)]);
     let args = f.dir.path().join("args");
     install_tool(
         f.dir.path(),
         &format!("printf '%s\\n' \"$@\" > '{}'\ncat '{}'", args.display(), fixtures().join("bandcamp-album.json").display()),
     );
-    let o = f.source.select(3).await; // not cached
+    let o = f.source.select(1).await; // not cached
     assert_eq!(catalogue_knows(&o), "list_not_cached");
     settle(&f.source).await;
     assert_eq!(
@@ -834,7 +847,7 @@ async fn a_web_playlist_is_refreshed_from_its_own_link_under_its_own_key() {
         format!("-J\n--flat-playlist\n--extractor-args\nyoutube:player_client=default,web_music\n--\n{ALBUM}\n")
     );
     assert_eq!(ListCache::new(f.dir.path()).load(&album_key()).unwrap().len(), 22);
-    assert!(is_play(&f.source.select(3).await.action));
+    assert!(is_play(&f.source.select(1).await.action));
 }
 
 
@@ -877,10 +890,10 @@ fn untitled(n: usize) -> Option<Text> {
 
 #[tokio::test]
 async fn a_set_s_untitled_tracks_are_named_on_the_status_line() {
-    let mut f = Fixture::new(vec![set_entry(4)]);
+    let mut f = Fixture::new(vec![set_entry(1)]);
     let key = parse_link("https://soundcloud.com/the-concept-band/sets/the-royal-concept-ep").unwrap().cache_key().unwrap();
     f.cache(&key, &set_videos());
-    let o = f.source.select(4).await;
+    let o = f.source.select(1).await;
     assert_eq!(o.status_text, Some(video_title("world-on-fire-1")));
     assert_eq!(f.source.player_track(3).await.status_text, Some(video_title("the-concept-d-d-dance")));
     // The last one's address is `/tracks/47127631`: its position instead.
@@ -946,7 +959,7 @@ async fn a_playing_playlist_is_followed_across_a_reshuffle() {
     table.write().await.entry = vec![list_entry(1), video_entry(2)];
     tx.send(()).unwrap();
     let n = source.poll_notification().await.unwrap();
-    assert_eq!((n.preset, n.preset_name.as_deref()), (Some(1), Some("A list")));
+    assert_eq!((n.preset, n.preset_name.as_deref()), (Some(1), Some("A")));
 }
 
 /// A rename shows at once, not at the next play.
@@ -984,7 +997,7 @@ async fn a_reshuffle_moves_the_armed_preset_with_its_entry() {
     let (dir, mut source, table, tx) = saved_source(vec![video_entry(1), list_entry(2)]);
     source.select(1).await;
     source.stop().await;
-    table.write().await.entry = vec![list_entry(1), video_entry(3)];
+    table.write().await.entry = vec![Entry { count: Some(2), ..list_entry(1) }, video_entry(3)];
     tx.send(()).unwrap();
     let n = source.poll_notification().await.unwrap();
     assert_eq!((n.preset, n.preset_name.as_deref()), (Some(3), Some("Never gonna")));
@@ -1094,9 +1107,9 @@ async fn an_older_failure_is_not_blamed_on_this_playback() {
 /// failure is not this playback's end.
 #[tokio::test]
 async fn a_failed_list_entry_that_mpv_moved_past_is_not_said() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
+    let mut f = Fixture::new(vec![list_entry(1)]);
     f.cache("PLx", &[vid("aaaaaaaaaaa", "A", true), vid("bbbbbbbbbbb", "B", true)]);
-    f.source.select(2).await;
+    f.source.select(1).await;
     record_failure(f.dir.path(), epoch_now(), "ytdlp_failed");
     std::thread::sleep(std::time::Duration::from_millis(20));
     f.source.player_track(1).await;
@@ -1169,7 +1182,7 @@ async fn a_single_video_shows_its_sites_thumbnail_fetched_by_the_plugin() {
 
 #[tokio::test]
 async fn each_video_of_a_list_shows_its_own_thumbnail_and_a_late_one_is_dropped() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
+    let mut f = Fixture::new(vec![list_entry(1)]);
     f.cache(
         "PLx",
         &[
@@ -1180,7 +1193,7 @@ async fn each_video_of_a_list_shows_its_own_thumbnail_and_a_late_one_is_dropped(
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     let calls = Arc::new(Mutex::new(Vec::new()));
     f.source.fetch = fetch_held(calls.clone(), "/a.jpg", gate.clone());
-    f.source.select(2).await;
+    f.source.select(1).await;
     // mpv moves on before A's picture arrives: B's is announced, A's never.
     f.source.player_track(1).await;
     let n = next_notice(&mut f).await.expect("B's cover");
@@ -1196,12 +1209,186 @@ async fn each_video_of_a_list_shows_its_own_thumbnail_and_a_late_one_is_dropped(
 
 #[tokio::test]
 async fn a_cover_that_arrives_after_stop_is_not_announced() {
-    let mut f = Fixture::new(vec![list_entry(2)]);
+    let mut f = Fixture::new(vec![list_entry(1)]);
     f.cache("PLx", &[with_thumb(vid("aaaaaaaaaaa", "A", true), "https://i.ytimg.com/vi/aaaaaaaaaaa/a.jpg")]);
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     f.source.fetch = fetch_held(Arc::new(Mutex::new(Vec::new())), "/a.jpg", gate.clone());
-    f.source.select(2).await;
+    f.source.select(1).await;
     f.source.stop().await;
     gate.add_permits(1);
     assert!(next_notice(&mut f).await.is_none());
+}
+
+// ---- a playlist is a range of numbers ---------------------------------------
+
+/// A video (number 1), a playlist read with three videos (numbers 2 to 4),
+/// another video (number 5).
+fn ranged_table() -> Vec<Entry> {
+    vec![
+        video_entry(1),
+        Entry { count: Some(3), ..list_entry(2) },
+        Entry { url: watch("zzzzzzzzzzz"), title: "Last".into(), ..video_entry(3) },
+    ]
+}
+
+fn three_videos() -> Vec<Video> {
+    vec![vid("aaaaaaaaaaa", "A", true), vid("bbbbbbbbbbb", "B", true), vid("ccccccccccc", "C", true)]
+}
+
+fn ranged() -> Fixture {
+    let f = Fixture::new(ranged_table());
+    f.cache("PLx", &three_videos());
+    f
+}
+
+fn m3u_play(f: &Fixture, start: i64) -> SourceAction {
+    let m3u = f.dir.path().join("playlist.m3u");
+    SourceAction::play(m3u.to_str().unwrap()).playlist().starting_at(start).finite().ytdl_path(f.bin())
+}
+
+#[tokio::test]
+async fn selecting_a_number_inside_a_playlist_starts_at_that_video() {
+    let mut f = ranged();
+    let o = f.source.select(3).await;
+    assert_eq!(o.action, m3u_play(&f, 1));
+    assert_eq!(o.identity, playing("bbbbbbbbbbb"));
+    assert_eq!(o.location, Some(watch("bbbbbbbbbbb")));
+    assert_eq!(o.preset, Some(3));
+    assert_eq!(o.preset_name.as_deref(), Some("B"));
+    assert_eq!(o.status_text, Some(video_title("B")));
+    assert_eq!(o.preset_count, Some(5));
+    assert_eq!(f.source.preset, 3);
+    // The whole list is in the m3u: mpv walks on from there.
+    assert_eq!(std::fs::read_to_string(f.dir.path().join("playlist.m3u")).unwrap().lines().count(), 3);
+}
+
+#[tokio::test]
+async fn mpv_moving_on_declares_the_next_number() {
+    let mut f = ranged();
+    f.source.select(2).await;
+    let o = f.source.player_track(1).await;
+    assert_eq!(o.action, SourceAction::Noop);
+    assert_eq!(o.identity, playing("bbbbbbbbbbb"));
+    assert_eq!(o.preset, Some(3));
+    assert_eq!(o.preset_name.as_deref(), Some("B"));
+    assert_eq!(f.source.preset, 3, "next/prev start from there");
+    assert_eq!(state::load(f.dir.path()), Some(3), "and a reboot resumes it");
+}
+
+#[tokio::test]
+async fn next_on_the_last_video_moves_to_the_next_row() {
+    let mut f = ranged();
+    f.source.select(2).await;
+    assert_eq!(f.source.next().await.action, SourceAction::PlayerNext, "inside the list: mpv's own move");
+    f.source.player_track(1).await;
+    assert_eq!(f.source.next().await.action, SourceAction::PlayerNext);
+    f.source.player_track(2).await;
+    let o = f.source.next().await;
+    assert_eq!(o.action, SourceAction::play(format!("ytdl://{}", watch("zzzzzzzzzzz"))).finite().ytdl_path(f.bin()));
+    assert_eq!((o.preset, o.preset_name.as_deref()), (Some(5), Some("Last")));
+    // Selected straight on its last video: the same.
+    f.source.select(4).await;
+    assert_eq!(f.source.next().await.preset, Some(5));
+}
+
+#[tokio::test]
+async fn prev_on_the_first_video_moves_to_the_previous_row() {
+    let mut f = ranged();
+    f.source.select(3).await;
+    assert_eq!(f.source.prev().await.action, SourceAction::PlayerPrev, "inside the list: mpv's own move");
+    f.source.player_track(0).await;
+    let o = f.source.prev().await;
+    assert!(is_play(&o.action));
+    assert_eq!(o.preset, Some(1));
+    assert_eq!(o.identity, playing(ID));
+    // Back into the list from the row after it: its last video.
+    f.source.select(5).await;
+    let o = f.source.prev().await;
+    assert_eq!(o.action, m3u_play(&f, 2));
+    assert_eq!((o.preset, o.identity), (Some(4), playing("ccccccccccc")));
+}
+
+#[tokio::test]
+async fn stopped_next_arms_the_next_video_of_the_list() {
+    let mut f = ranged();
+    f.source.select(1).await;
+    f.source.stop().await;
+    let o = f.source.next().await;
+    assert_eq!(o.action, SourceAction::Noop);
+    assert_eq!((o.preset, o.preset_name.as_deref()), (Some(2), Some("A")));
+    assert_eq!(armed_identity(&o), Some(json!({"kind": "video", "id": "aaaaaaaaaaa"})));
+    let o = f.source.next().await;
+    assert_eq!((o.preset, o.preset_name.as_deref()), (Some(3), Some("B")));
+    assert_eq!(armed_identity(&o), Some(json!({"kind": "video", "id": "bbbbbbbbbbb"})));
+    // Play starts the armed video, not the list's first.
+    let o = f.source.play().await;
+    assert_eq!(o.action, m3u_play(&f, 1));
+    assert_eq!(o.preset, Some(3));
+}
+
+#[tokio::test]
+async fn a_number_past_the_last_is_an_empty_preset() {
+    let mut f = ranged();
+    f.source.select(1).await;
+    let o = f.source.select(6).await;
+    assert_eq!(o.action, SourceAction::Noop);
+    assert!(o.transient);
+    assert_eq!(catalogue_knows(&o), "empty_preset");
+    assert_eq!(o.preset_count, Some(5));
+    assert!(o.identity.is_none() && o.preset.is_none());
+    assert_eq!(f.source.preset, 1, "nothing moves");
+    // A number of the range past what the list now holds: the same.
+    f.cache("PLx", &three_videos()[..2]);
+    let o = f.source.select(4).await;
+    assert_eq!(catalogue_knows(&o), "empty_preset");
+    assert_eq!(f.source.preset, 1);
+}
+
+#[tokio::test]
+async fn list_presets_names_every_number() {
+    let mut f = Fixture::new(ranged_table());
+    let names = |p: Vec<Preset>| p.into_iter().map(|p| (p.index, p.name)).collect::<Vec<_>>();
+    let s = |x: &str| x.to_string();
+    // Not read yet: the list's title and the position.
+    assert_eq!(
+        names(f.source.list_presets().await),
+        vec![(1, s("Never gonna")), (2, s("A list 1")), (3, s("A list 2")), (4, s("A list 3")), (5, s("Last"))]
+    );
+    // Read: each video's own title, the position where it has none.
+    f.cache("PLx", &[vid("aaaaaaaaaaa", "A", true), vid("bbbbbbbbbbb", "", true), vid("ccccccccccc", "C", true)]);
+    assert_eq!(
+        names(f.source.list_presets().await),
+        vec![(1, s("Never gonna")), (2, s("A")), (3, s("A list 2")), (4, s("C")), (5, s("Last"))]
+    );
+}
+
+#[tokio::test]
+async fn a_video_past_the_cap_plays_but_declares_the_last_number_of_the_range() {
+    // 300 wanted, 254 numbered (1..=254), the video after it is 255.
+    let mut f = Fixture::new(vec![
+        Entry { count: Some(300), ..list_entry(1) },
+        Entry { url: watch("zzzzzzzzzzz"), title: "Last".into(), ..video_entry(2) },
+    ]);
+    let videos: Vec<Video> = (0..300).map(|i| vid(&format!("v{i:010}"), &format!("V{i}"), true)).collect();
+    f.cache("PLx", &videos);
+    let o = f.source.select(200).await;
+    assert_eq!(o.action, m3u_play(&f, 199));
+    assert_eq!((o.preset, o.preset_count), (Some(200), Some(255)));
+    let o = f.source.player_track(253).await;
+    assert_eq!((o.preset, o.preset_name.as_deref()), (Some(254), Some("V253")));
+    // The last numbered video is the range's edge: next leaves the list,
+    // though mpv's m3u goes on.
+    let o = f.source.next().await;
+    assert_eq!((o.preset, o.identity), (Some(255), playing("zzzzzzzzzzz")));
+    f.source.select(254).await;
+    for i in [254, 299] {
+        let o = f.source.player_track(i).await;
+        assert_eq!(o.identity, playing(&format!("v{i:010}")), "it plays");
+        assert_eq!(o.preset, Some(254), "{i}: the last number of the range");
+        assert_eq!(o.preset_name, Some(format!("V{i}")));
+    }
+    // Past the cap, next leaves the list for the next row.
+    let o = f.source.next().await;
+    assert_eq!(o.preset, Some(255));
+    assert_eq!(o.identity, playing("zzzzzzzzzzz"));
 }

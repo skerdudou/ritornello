@@ -57,7 +57,7 @@ impl std::fmt::Display for ValidationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ValidationError::PresetOutOfRange { preset, title } => {
-                write!(f, "preset {preset} out of range 1-255({title})")
+                write!(f, "preset {preset} out of range 1-255 ({title})")
             }
             ValidationError::DuplicatePreset { preset } => write!(f, "duplicate preset {preset}"),
         }
@@ -226,6 +226,7 @@ mod tests {
         let mut s = sample();
         s.entry[0].preset = 0;
         assert!(matches!(s.validate(), Err(ValidationError::PresetOutOfRange { .. })));
+        assert_eq!(s.validate().unwrap_err().to_string(), "preset 0 out of range 1-255 (Never gonna)");
         let mut s = sample();
         s.entry[0].preset = 255;
         assert!(s.validate().is_ok());

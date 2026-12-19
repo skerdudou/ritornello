@@ -1,27 +1,39 @@
-//! The source half: numbered presets of videos and playlists, played through
-//! mpv's ytdl hook.
+//! The source half: numbered videos and playlists, played through mpv's ytdl
+//! hook.
 //!
-//! Shape copied from the radio (an armed preset, a `playing` state, a table
-//! shared with the admin half), adapted to what a video and a playlist need:
+//! Shape copied from the radio (an armed number, a `playing` state, a table
+//! shared with the admin half), adapted to what a video and a playlist need.
 //!
-//! - A **video** preset plays its `watch` URL (YouTube) or its link (any
+//! **The numbers the core sees are derived** (`numbering::layout`): a row's
+//! `preset` is only its rank, a video row takes one number and a playlist
+//! row a **range**, one number per playable video as last read. Every number
+//! behaves as a track of its own: selected, it starts that very video; the
+//! screen names the video and its number; next/prev move one number.
+//!
+//! - A **video** number plays its `watch` URL (YouTube) or its link (any
 //!   other site); mpv asks the tool (the path is handed along in the `Play`)
 //!   to resolve it.
-//! - A **playlist** preset writes the cached, *playable* videos (available,
+//! - A **playlist** number writes the cached, *playable* videos (available,
 //!   with an address: `ytdlp::Video::play_url`, a YouTube id rebuilt into its
 //!   `watch` URL, another site's address judged like an operator's link) to
-//!   `playlist.m3u`, one address per line, and plays that. An entry without
-//!   one is left out before anything is written, so the m3u and the list
-//!   kept in memory are the same. mpv walks its own list, so next/prev while a playlist plays
-//!   are `PlayerNext` / `PlayerPrev`, and where it lands comes back through
-//!   `player_track(i)`. `i` is an index into the m3u, which is why the
-//!   playing list is kept in memory exactly as written: a refresh of the
-//!   cache never moves it.
+//!   `playlist.m3u`, one address per line, and plays that **starting at the
+//!   number's video**. An entry without an address is left out before
+//!   anything is written, so the m3u and the list kept in memory are the
+//!   same. mpv walks its own list: next/prev inside the range are
+//!   `PlayerNext` / `PlayerPrev`, at its first or last video they play the
+//!   number before or after it (another row), and where mpv lands comes back
+//!   through `player_track(i)`, which declares that video's number. `i` is
+//!   an index into the m3u, which is why the playing list is kept in memory
+//!   exactly as written: a refresh of the cache never moves it.
+//! - A list longer than its range (cut at the ceiling of 255 so that every
+//!   later row keeps a number) is written whole: a video past the cut plays,
+//!   and declares the last number of the range.
 //! - A playlist's cache is refreshed in a background task (one at a time per
 //!   playlist); it never delays the select, and a failed refresh keeps the
 //!   old cache.
-//! - A preset that cannot play (not cached, nothing playable, bad link...) is
-//!   refused without moving anything, and next/prev step over it.
+//! - A number that cannot play (past the last one, not cached, past what the
+//!   list now holds, bad link...) is refused without moving anything, and
+//!   next/prev step over it.
 //! - **The cover** of each video that starts (a preset, or mpv's move in its
 //!   list) is the site's thumbnail, the one a download takes, fetched by the
 //!   plugin through the download's own guard and handed to the core as a
@@ -35,6 +47,7 @@ use ritornello_plugin_web_streaming::download::CoverFetch;
 use ritornello_plugin_web_streaming::entries::{write_atomically, Entries, ListCache};
 use ritornello_plugin_web_streaming::entries::Entry;
 use ritornello_plugin_web_streaming::link::{parse_link, Link};
+use ritornello_plugin_web_streaming::numbering::{self, Layout};
 use ritornello_plugin_web_streaming::playcover::CoverCache;
 use ritornello_plugin_web_streaming::playfail::PlaybackFailure;
 use ritornello_plugin_web_streaming::state;
@@ -121,6 +134,37 @@ fn list_of(link: &Link) -> Option<(String, String)> {
     Some((link.cache_key()?, link.list_url()?))
 }
 
+/// The playable videos of a playlist row as cached, `None` when not cached.
+fn cached_playable(data: &Path, entry: &Entry) -> Option<Vec<Video>> {
+    let key = parse_link(&entry.url).ok()?.cache_key()?;
+    Some(playable(ListCache::new(data).load(&key)?))
+}
+
+/// The name of the video at `offset` of the list titled `title`: its own
+/// (`Video::display_title`), else the list's title and its position.
+fn list_video_name(title: &str, video: Option<&Video>, offset: usize) -> String {
+    video.and_then(Video::display_title).unwrap_or_else(|| format!("{title} {}", offset + 1))
+}
+
+/// The number the `offset`th video of a range starting at `first`, `len`
+/// long, declares: its own, or the last of the range for a video past the
+/// ceiling's cut.
+fn declared(first: u8, len: u8, offset: usize) -> u8 {
+    first + offset.min(len.saturating_sub(1) as usize) as u8
+}
+
+/// Number `n` as a row and, in a playlist, the video at its offset (when the
+/// list is cached): what a save that reorders the table is followed by.
+fn followed_at(data: &Path, entries: &Entries, layout: &Layout, n: u8) -> Option<Followed> {
+    let (i, offset) = layout.locate(n)?;
+    let entry = &entries.entry[i];
+    let video = match entry.kind {
+        Kind::Video => None,
+        Kind::Playlist => cached_playable(data, entry).and_then(|v| v.get(offset).map(Video::identity)),
+    };
+    Some(Followed { key: key_of(entry), video })
+}
+
 /// What plays right now.
 struct Playing {
     /// The videos written to the m3u, in order: mpv's index into them.
@@ -130,6 +174,16 @@ struct Playing {
     /// then each move of mpv in its list): a failure the wrapper recorded
     /// after this is this playback's.
     since: f64,
+    /// The row that plays.
+    key: EntryKey,
+    /// Its title, for a list video that has no name of its own.
+    title: String,
+    /// mpv's index in `list` (0 for a single video).
+    at: usize,
+    /// The row's range, as `numbering` laid it out: the number declared is
+    /// `declared(first, len, at)`.
+    first: u8,
+    len: u8,
 }
 
 /// Why a preset cannot play, and whether looking again at its playlist could
@@ -146,18 +200,43 @@ impl Refused {
     }
 }
 
-/// What a preset is known by across a save of the table, which may give it
-/// another number: its saved link and kind (the number is a position).
+/// What a row is known by across a save of the table, which may give it
+/// other numbers: its saved link and kind (the numbers are positions).
 type EntryKey = (String, Kind);
 
 fn key_of(entry: &Entry) -> EntryKey {
     (entry.url.clone(), entry.kind)
 }
 
-/// A preset that can play, with everything needed to start it.
+/// What the number played or armed stands for, followed across a save.
+#[derive(Debug, Clone)]
+struct Followed {
+    key: EntryKey,
+    /// In a list, the identity of the video (`Video::identity`).
+    video: Option<String>,
+}
+
+/// A number that can play, with everything needed to start it.
 enum Plan {
-    Video { title: String, identity: String, url: String, bin: String, key: EntryKey },
-    List { title: String, list: (String, String), videos: Vec<Video>, m3u: String, bin: String, key: EntryKey },
+    Video {
+        title: String,
+        identity: String,
+        url: String,
+        bin: String,
+        key: EntryKey,
+    },
+    List {
+        title: String,
+        list: (String, String),
+        videos: Vec<Video>,
+        /// The index in `videos` of the number's video.
+        start: usize,
+        first: u8,
+        len: u8,
+        m3u: String,
+        bin: String,
+        key: EntryKey,
+    },
 }
 
 type InFlight = Arc<Mutex<HashSet<String>>>;
@@ -166,11 +245,11 @@ pub struct WebStreamingSource {
     data: PathBuf,
     entries: Arc<AsyncRwLock<Entries>>,
     tool: Ytdlp,
-    /// The armed preset while stopped, the playing one otherwise.
+    /// The core number: armed while stopped, playing otherwise.
     preset: u8,
-    /// The entry at `preset` when it was played or armed: what a save that
+    /// What `preset` stood for when it was played or armed: what a save that
     /// reorders the table is followed by (`poll_notification`).
-    followed: Option<EntryKey>,
+    followed: Option<Followed>,
     playing: Option<Playing>,
     /// The playlists being refreshed right now: a second refresh of the same
     /// one is not started.
@@ -211,7 +290,7 @@ impl WebStreamingSource {
         let preset = state::load(&data).unwrap_or(1);
         // Built before anything else can hold the lock; a contended one only
         // leaves the armed preset unfollowed until it is played or armed.
-        let followed = entries.try_read().ok().and_then(|e| e.by_preset(preset).map(key_of));
+        let followed = entries.try_read().ok().and_then(|e| followed_at(&data, &e, &numbering::layout(&e), preset));
         let covers = Arc::new(CoverCache::new(&data));
         let (cover_tx, cover_rx) = mpsc::unbounded_channel();
         // Under test, nothing reaches the network unless a test says what a
@@ -270,24 +349,49 @@ impl WebStreamingSource {
     /// After the admin half saved the table: see `poll_notification`.
     async fn after_save(&mut self) -> Notification {
         let snapshot = self.entries.read().await.clone();
-        let mut notice = Notification::new().preset_count(snapshot.preset_count()).presets(snapshot.presets());
-        let Some(key) = self.followed.clone() else {
+        let layout = numbering::layout(&snapshot);
+        let mut notice =
+            Notification::new().preset_count(layout.last_number()).presets(self.presets_of(&snapshot, &layout));
+        let Some(followed) = self.followed.clone() else {
             // Nothing was played or armed from the table: nothing to set
             // straight.
             return notice;
         };
-        match snapshot.entry.iter().find(|e| key_of(e) == key).map(|e| (e.preset, e.title.clone())) {
-            Some((p, name)) => {
-                self.set_preset(p);
-                notice = notice.preset(p).preset_name(name);
+        match snapshot.entry.iter().position(|e| key_of(e) == followed.key) {
+            Some(i) => {
+                let entry = &snapshot.entry[i];
+                let span = *layout.span(i).expect("every row is laid out");
+                // Where in the row: mpv's place in the list that plays, else
+                // the followed video's place in the cached list, else its
+                // first video.
+                let here = self.playing.as_ref().filter(|p| p.key == followed.key);
+                let (offset, name) = match (entry.kind, here) {
+                    (Kind::Video, _) => (0, entry.title.clone()),
+                    (Kind::Playlist, Some(Playing { list: Some(list), at, .. })) => {
+                        (*at, list_video_name(&entry.title, list.get(*at), *at))
+                    }
+                    (Kind::Playlist, _) => {
+                        let videos = cached_playable(&self.data, entry).unwrap_or_default();
+                        let offset = followed
+                            .video
+                            .as_ref()
+                            .and_then(|id| videos.iter().position(|v| &v.identity() == id))
+                            .unwrap_or(0);
+                        (offset, list_video_name(&entry.title, videos.get(offset), offset))
+                    }
+                };
+                let n = declared(span.first, span.len, offset);
+                if let Some(p) = self.playing.as_mut().filter(|p| p.key == followed.key) {
+                    (p.first, p.len, p.title) = (span.first, span.len, entry.title.clone());
+                }
+                self.set_preset(n);
+                notice = notice.preset(n).preset_name(name);
             }
             None if self.is_playing() => {}
             None => {
-                self.followed = snapshot.by_preset(self.preset).map(key_of);
-                notice = match (self.armed_identity(&snapshot), snapshot.by_preset(self.preset)) {
-                    (Some(identity), Some(entry)) => {
-                        notice.armed(identity).preset(self.preset).preset_name(entry.title.clone())
-                    }
+                self.followed = followed_at(&self.data, &snapshot, &layout, self.preset);
+                notice = match (self.armed_identity(&snapshot, &layout), self.name_of(&snapshot, &layout, self.preset)) {
+                    (Some(identity), Some(name)) => notice.armed(identity).preset(self.preset).preset_name(name),
                     _ => notice.plays_nothing(),
                 };
             }
@@ -301,7 +405,7 @@ impl WebStreamingSource {
         SourceOutcome::new(SourceAction::Noop).transient().status_text(keyed(key)).preset_count(count)
     }
 
-    /// Makes `n` the current preset, and remembers it across restarts.
+    /// Makes `n` the current number, and remembers it across restarts.
     fn set_preset(&mut self, n: u8) {
         if n != self.preset
             && let Err(e) = state::save(&self.data, n)
@@ -315,9 +419,46 @@ impl WebStreamingSource {
         start_refresh(&self.data, &self.refreshing, key, url);
     }
 
-    /// Whether preset `n` can play right now, without doing anything.
-    fn plan(&self, entries: &Entries, n: u8) -> Result<Plan, Refused> {
-        let entry = entries.by_preset(n).ok_or(Refused::plain("empty_preset"))?;
+    /// One preset per number: a video row's title; for a list, each video's
+    /// own name as cached, or the list's title and the position.
+    fn presets_of(&self, entries: &Entries, layout: &Layout) -> Vec<Preset> {
+        let mut presets = Vec::new();
+        for span in layout.spans() {
+            let entry = &entries.entry[span.entry];
+            match entry.kind {
+                Kind::Video => presets.push(Preset { index: span.first, name: entry.title.clone() }),
+                Kind::Playlist => {
+                    let videos = cached_playable(&self.data, entry).unwrap_or_default();
+                    for k in 0..span.len {
+                        let k_us = k as usize;
+                        presets.push(Preset {
+                            index: span.first + k,
+                            name: list_video_name(&entry.title, videos.get(k_us), k_us),
+                        });
+                    }
+                }
+            }
+        }
+        presets
+    }
+
+    /// The name number `n` goes by (`presets_of`), `None` past the last one.
+    fn name_of(&self, entries: &Entries, layout: &Layout, n: u8) -> Option<String> {
+        let (i, offset) = layout.locate(n)?;
+        let entry = &entries.entry[i];
+        Some(match entry.kind {
+            Kind::Video => entry.title.clone(),
+            Kind::Playlist => {
+                let videos = cached_playable(&self.data, entry).unwrap_or_default();
+                list_video_name(&entry.title, videos.get(offset), offset)
+            }
+        })
+    }
+
+    /// Whether number `n` can play right now, without doing anything.
+    fn plan(&self, entries: &Entries, layout: &Layout, n: u8) -> Result<Plan, Refused> {
+        let (i, offset) = layout.locate(n).ok_or(Refused::plain("empty_preset"))?;
+        let entry = &entries.entry[i];
         if !self.tool.installed() {
             return Err(Refused::plain("tool_missing"));
         }
@@ -338,39 +479,57 @@ impl WebStreamingSource {
                 if videos.is_empty() {
                     return Err(Refused { key: "list_empty", refresh });
                 }
+                // The range was laid out from the count as last read: the
+                // list may hold fewer videos now.
+                if offset >= videos.len() {
+                    return Err(Refused::plain("empty_preset"));
+                }
+                let span = layout.span(i).expect("a located row is laid out");
                 // Checked before anything is written.
                 let m3u = self.data.join("playlist.m3u").to_str().ok_or(Refused::plain("tool_path_invalid"))?.to_string();
-                Ok(Plan::List { title: entry.title.clone(), list, videos, m3u, bin, key: key_of(entry) })
+                Ok(Plan::List {
+                    title: entry.title.clone(),
+                    list,
+                    videos,
+                    start: offset,
+                    first: span.first,
+                    len: span.len,
+                    m3u,
+                    bin,
+                    key: key_of(entry),
+                })
             }
         }
     }
 
-    /// What Play would start at the armed preset, for the screen. A playlist
-    /// is armed by the video that would play first, in the shape the playing
-    /// identity has; one that is not cached arms nothing.
-    fn armed_identity(&self, entries: &Entries) -> Option<serde_json::Value> {
-        let entry = entries.by_preset(self.preset)?;
+    /// What Play would start at the armed number, for the screen. A list's
+    /// number is armed by its video, in the shape the playing identity has;
+    /// one that is not cached arms nothing.
+    fn armed_identity(&self, entries: &Entries, layout: &Layout) -> Option<serde_json::Value> {
+        let (i, offset) = layout.locate(self.preset)?;
+        let entry = &entries.entry[i];
         let link = parse_link(&entry.url).ok()?;
         match entry.kind {
             Kind::Video => Some(video_identity(&single(entry, &link)?.0)),
             Kind::Playlist => {
-                let first = playable(ListCache::new(&self.data).load(&link.cache_key()?)?).into_iter().next()?;
-                Some(video_identity(&first.identity()))
+                let video = cached_playable(&self.data, entry)?.into_iter().nth(offset)?;
+                Some(video_identity(&video.identity()))
             }
         }
     }
 
-    /// What the source says while nothing plays: the preset Play would start
+    /// What the source says while nothing plays: the number Play would start
     /// stays armed, with its number and name on screen.
     async fn armed_outcome(&mut self) -> SourceOutcome {
-        let entries = self.entries.read().await;
-        let count = entries.preset_count();
-        self.followed = entries.by_preset(self.preset).map(key_of);
-        match (self.armed_identity(&entries), entries.by_preset(self.preset)) {
-            (Some(identity), Some(entry)) => SourceOutcome::new(SourceAction::Noop)
+        let entries = self.entries.read().await.clone();
+        let layout = numbering::layout(&entries);
+        let count = layout.last_number();
+        self.followed = followed_at(&self.data, &entries, &layout, self.preset);
+        match (self.armed_identity(&entries, &layout), self.name_of(&entries, &layout, self.preset)) {
+            (Some(identity), Some(name)) => SourceOutcome::new(SourceAction::Noop)
                 .armed(identity)
                 .preset(self.preset)
-                .preset_name(entry.title.clone())
+                .preset_name(name)
                 .preset_count(count),
             _ => SourceOutcome::new(SourceAction::Noop).plays_nothing().preset_count(count),
         }
@@ -383,8 +542,9 @@ impl WebStreamingSource {
 
     async fn play_preset(&mut self, n: u8) -> SourceOutcome {
         let snapshot = self.entries.read().await.clone();
-        let count = snapshot.preset_count();
-        match self.plan(&snapshot, n) {
+        let layout = numbering::layout(&snapshot);
+        let count = layout.last_number();
+        match self.plan(&snapshot, &layout, n) {
             Ok(plan) => self.commit(plan, n, count),
             Err(r) => {
                 if let Some(list) = &r.refresh {
@@ -401,8 +561,9 @@ impl WebStreamingSource {
         match plan {
             Plan::Video { identity, url, bin, title: name, key } => {
                 self.set_preset(n);
-                self.followed = Some(key);
-                self.playing = Some(Playing { list: None, since: now() });
+                self.followed = Some(Followed { key: key.clone(), video: None });
+                self.playing =
+                    Some(Playing { list: None, since: now(), key, title: name.clone(), at: 0, first: n, len: 1 });
                 self.look_for_cover(identity.clone(), None, Some(url.clone()));
                 SourceOutcome::new(SourceAction::play(for_mpv(&url)).finite().ytdl_path(bin))
                     .plays_at(video_identity(&identity), url)
@@ -411,7 +572,7 @@ impl WebStreamingSource {
                     .preset_count(count)
                     .status_text(video_title(&name))
             }
-            Plan::List { list, videos, m3u, bin, title: name, key } => {
+            Plan::List { list, videos, start, first, len, m3u, bin, title, key } => {
                 // `playable` kept only entries that have an address: one line
                 // per video, so mpv's index is the list's.
                 let urls: Vec<String> =
@@ -421,18 +582,19 @@ impl WebStreamingSource {
                     tracing::warn!("cannot write the playlist file: {e:#}");
                     return Self::refusal("playlist_write_failed", count);
                 }
-                let first = videos[0].clone();
-                let outcome = SourceOutcome::new(SourceAction::play(m3u).playlist().starting_at(0).finite().ytdl_path(bin))
-                    .plays_at(video_identity(&first.identity()), urls[0].clone())
-                    .preset(n)
-                    .preset_name(name)
-                    .preset_count(count)
-                    .status_text(list_title(&first, 0));
+                let video = videos[start].clone();
+                let outcome =
+                    SourceOutcome::new(SourceAction::play(m3u).playlist().starting_at(start as i64).finite().ytdl_path(bin))
+                        .plays_at(video_identity(&video.identity()), urls[start].clone())
+                        .preset(n)
+                        .preset_name(list_video_name(&title, Some(&video), start))
+                        .preset_count(count)
+                        .status_text(list_title(&video, start));
                 self.set_preset(n);
-                self.followed = Some(key);
-                self.playing = Some(Playing { list: Some(videos), since: now() });
+                self.followed = Some(Followed { key: key.clone(), video: Some(video.identity()) });
+                self.playing = Some(Playing { list: Some(videos), since: now(), key, title, at: start, first, len });
                 self.start_refresh(&list);
-                self.look_for_cover(first.identity(), first.thumbnail_jpg.clone(), None);
+                self.look_for_cover(video.identity(), video.thumbnail_jpg.clone(), None);
                 outcome
             }
         }
@@ -442,46 +604,59 @@ impl WebStreamingSource {
         self.playing.is_some()
     }
 
+    #[cfg(test)]
     fn plays_a_list(&self) -> bool {
         matches!(&self.playing, Some(Playing { list: Some(_), .. }))
     }
 
-    /// Next or previous preset, as the radio does: one preset means nothing
+    /// Next or previous number, as the radio does: one number means nothing
     /// to do (replaying would restart the same video, audibly); stopped
-    /// moves the armed preset without playing. A preset that cannot play is
-    /// stepped over, in the same direction, at most once round the table; if
-    /// none can play, nothing moves and the first refusal is said.
+    /// moves the armed number without playing. Inside the range of the list
+    /// that plays, mpv moves in its own list; at its first or last video the
+    /// number before or after it plays. A number that cannot play is stepped
+    /// over, in the same direction, at most once round the numbers (wrapping
+    /// over `1..=last`); if none can play, nothing moves and the first
+    /// refusal is said.
     async fn step(&mut self, forward: bool) -> SourceOutcome {
-        if self.plays_a_list() {
-            let action = if forward { SourceAction::PlayerNext } else { SourceAction::PlayerPrev };
-            return SourceOutcome::new(action);
+        if let Some(Playing { list: Some(list), at, len, .. }) = &self.playing {
+            // The last numbered video is the range's, or the list's when it
+            // holds fewer than its range (a count read before it shrank).
+            let inside = if forward { at + 1 < list.len().min(*len as usize) } else { *at > 0 };
+            if inside {
+                return SourceOutcome::new(if forward { SourceAction::PlayerNext } else { SourceAction::PlayerPrev });
+            }
         }
         let snapshot = self.entries.read().await.clone();
-        let count = snapshot.preset_count();
+        let layout = numbering::layout(&snapshot);
+        let count = layout.last_number();
         let mut from = self.preset;
         let mut first_refusal: Option<&'static str> = None;
-        // At most one attempt per preset of the table. The bound is the
-        // table's, not "back at the current preset": that preset may be absent
-        // from the table (deleted on the admin page, or never there), and a
-        // walk that waits to meet it would circle forever without an `await`.
-        for _ in 0..snapshot.entry.len() {
-            let target = if forward { snapshot.next_preset(from) } else { snapshot.prev_preset(from) };
-            match target {
-                // Back where we started: every other preset was refused, or
-                // there is only one.
-                None => break,
-                Some(n) if n == self.preset => break,
-                Some(n) => match self.plan(&snapshot, n) {
-                    Ok(_) if !self.is_playing() => return self.arm_preset(n).await,
-                    Ok(plan) => return self.commit(plan, n, count),
-                    Err(r) => {
-                        if let Some(list) = &r.refresh {
-                            self.start_refresh(list);
-                        }
-                        first_refusal.get_or_insert(r.key);
-                        from = n;
+        // At most one attempt per number. The bound is the numbers', not
+        // "back at the current one": that number may be past the last one
+        // (rows deleted on the admin page), and a walk that waits to meet it
+        // would circle forever without an `await`.
+        for _ in 0..count {
+            let n = match forward {
+                true if from >= count => 1,
+                true => from + 1,
+                false if from <= 1 || from > count => count,
+                false => from - 1,
+            };
+            // Back where we started: every other number was refused, or
+            // there is only one.
+            if n == self.preset {
+                break;
+            }
+            match self.plan(&snapshot, &layout, n) {
+                Ok(_) if !self.is_playing() => return self.arm_preset(n).await,
+                Ok(plan) => return self.commit(plan, n, count),
+                Err(r) => {
+                    if let Some(list) = &r.refresh {
+                        self.start_refresh(list);
                     }
-                },
+                    first_refusal.get_or_insert(r.key);
+                    from = n;
+                }
             }
         }
         match first_refusal {
@@ -549,14 +724,11 @@ impl SourcePlugin for WebStreamingSource {
     }
 
     async fn activate(&mut self) -> SourceOutcome {
-        // The armed preset, or the first one that exists after it when the
-        // table does not hold it.
+        // The armed number, or number 1 when it no longer exists (rows
+        // deleted, or a range that shrank).
         let n = {
             let entries = self.entries.read().await;
-            match entries.by_preset(self.preset) {
-                Some(_) => self.preset,
-                None => entries.next_preset(self.preset).unwrap_or(self.preset),
-            }
+            if numbering::layout(&entries).locate(self.preset).is_some() { self.preset } else { 1 }
         };
         self.play_preset(n).await
     }
@@ -600,27 +772,43 @@ impl SourcePlugin for WebStreamingSource {
     }
 
     /// mpv moved on its own to entry `n` of the m3u it was given: name that
-    /// video. Anything else (stopped, a single video, mpv's `-1`, an index
-    /// past the list) declares nothing.
+    /// video and declare its number (the last of the range for a video past
+    /// the ceiling's cut), as the files plugin realigns its track. Anything
+    /// else (stopped, a single video, mpv's `-1`, an index past the list)
+    /// declares nothing.
     async fn player_track(&mut self, n: i64) -> SourceOutcome {
-        let video = match &mut self.playing {
-            Some(Playing { list: Some(list), since }) => {
+        let found = match &mut self.playing {
+            Some(Playing { list: Some(list), since, at, key, title, first, len }) => {
                 // mpv moved on: a failure of the entry it left is not this
                 // one's (it played, or mpv skipped it to reach this one).
                 *since = now();
-                usize::try_from(n).ok().and_then(|i| list.get(i).map(|v| (i, v)))
+                let found = usize::try_from(n).ok().and_then(|i| Some((i, list.get(i)?.clone())));
+                if let Some((i, _)) = &found {
+                    *at = *i;
+                }
+                found.map(|(i, v)| (i, v, key.clone(), title.clone(), declared(*first, *len, i)))
             }
             _ => None,
         };
-        let Some((i, v, url)) = video.and_then(|(i, v)| Some((i, v.clone(), v.play_url()?))) else {
+        let Some((i, v, key, title, number, url)) =
+            found.and_then(|(i, v, key, title, number)| Some((i, v.clone(), key, title, number, v.play_url()?)))
+        else {
             return SourceOutcome::new(SourceAction::Noop);
         };
+        self.set_preset(number);
+        self.followed = Some(Followed { key, video: Some(v.identity()) });
         self.look_for_cover(v.identity(), v.thumbnail_jpg.clone(), None);
-        SourceOutcome::new(SourceAction::Noop).plays_at(video_identity(&v.identity()), url).status_text(list_title(&v, i))
+        SourceOutcome::new(SourceAction::Noop)
+            .plays_at(video_identity(&v.identity()), url)
+            .preset(number)
+            .preset_name(list_video_name(&title, Some(&v), i))
+            .status_text(list_title(&v, i))
     }
 
     async fn list_presets(&mut self) -> Vec<Preset> {
-        self.entries.read().await.presets()
+        let entries = self.entries.read().await.clone();
+        let layout = numbering::layout(&entries);
+        self.presets_of(&entries, &layout)
     }
 
     /// After the admin half saved the table: the new count and names, and the
