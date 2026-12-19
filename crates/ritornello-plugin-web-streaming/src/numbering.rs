@@ -7,8 +7,8 @@
 //! ceiling is cut short so that every later row keeps a number of its own:
 //! the earlier rows win, the cut is on the playlist, never on a later row.
 //!
-//! The web page applies the same rule (`web/` TypeScript twin); change both
-//! together.
+//! The web page applies the same rule (`numberRanges` in
+//! `ui/src/data.ts`, the TypeScript twin); change both together.
 
 use crate::entries::Entries;
 use crate::ytdlp::Kind;

@@ -1492,6 +1492,20 @@ development machine only; the links the plugin reads in the background, and
 the choice between a video and a playlist, were never tried against the Pi's
 yt-dlp.
 
+**Playlist number ranges, and their liveness, have never run on the Pi.**
+Numbering one number per video of a playlist (up to 255), the cut of a
+playlist that would overrun the ceiling, the move of the later rows when a
+playlist's refreshed list changes its count, and the configuration page's
+range column were built and tested on a development machine only, never
+against a real playlist read by the Pi's yt-dlp.
+
+**The sleep timer's countdown on the device's clock has never been seen on
+the Pi.** That the Pi's clock (no real-time clock, NTP at boot and daily)
+and a browser's differ, and that the key now reads the device's, was
+established in tests with stamped frames; and **the zero-minute timer**
+(due at once, how "end of track" is asked with little of the song left) has
+never run on the Pi either.
+
 **The equalizer has been measured on WSL only, never on the Pi, never
 listened to.** The prototype ran on a development machine with mpv 0.37 and
 ffmpeg 6.1.1:

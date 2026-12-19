@@ -672,7 +672,9 @@ window extends it rather than starting a new one. The next digit
 (`Select`) consumes the pending offset — effective number = offset +
 digit — and clears the overlay; any other command abandons a pending
 offset outright, since pressing, say, a volume key mid-sequence is a
-change of mind, not a step of it.
+change of mind, not a step of it. An offset that pushes the selection past
+255 (the ceiling of a source's numbers) selects nothing, rather than landing
+on the last preset.
 
 Key **`0` is worth ten**, so a decade covers `offset + 1 .. offset + 10`:
 1-10, then 11-20, then 21-30. `0` alone picks preset 10, `+10` `0` picks 20.
@@ -845,9 +847,14 @@ timer counts down it reads the time left, counted down **in the browser**,
 once a second, from the deadline the core pushed
 (`sleep_timer.ends_at_unix_s` in the `GET /api/player` frame): the core
 publishes the deadline when it changes and never a frame per second for the
-timer alone. The countdown therefore reads the browser's own clock against
-the device's deadline: a browser whose clock is a minute off shows a minute
-off, while the device still goes to standby on time. Past the deadline the key reads what the device is doing instead
+timer alone. The countdown therefore reads the **device's clock**, not the
+browser's: every `/api/player` SSE frame carries `device_unix_ms`, stamped
+when the frame is sent, and the page pairs it with the moment it received
+the frame to know how far the device's clock is from its own. It is needed
+because the Pi has no real-time clock: DietPi sets the time from NTP at boot
+and then once a day, so between two syncs it drifts, and a browser whose
+clock differs used to show, say, 2:23 on a 2-minute timer while the device
+still went to standby on time. Past the deadline the key reads what the device is doing instead
 — "After this track" while it waits for the end of the track, "Fading out"
 during the fade.
 
