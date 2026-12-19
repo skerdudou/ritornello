@@ -298,8 +298,10 @@ pub struct WebStreamingSource {
     cover_tx: mpsc::UnboundedSender<(String, PathBuf)>,
     cover_rx: mpsc::UnboundedReceiver<(String, PathBuf)>,
     /// The `plan` calls made, each a read of a list's cache: what a test
-    /// bounds a walk over a refused range by.
-    #[cfg(test)]
+    /// bounds a walk over a refused range by. Counted outside the tests too
+    /// (one relaxed increment): the core's data-directory guard cannot
+    /// delimit a gated struct field or struct-literal field (they end with a
+    /// comma), and refuses what it cannot delimit.
     plans: std::sync::atomic::AtomicUsize,
 }
 
@@ -346,7 +348,6 @@ impl WebStreamingSource {
             covering: InFlight::default(),
             cover_tx,
             cover_rx,
-            #[cfg(test)]
             plans: Default::default(),
         }
     }
@@ -517,7 +518,6 @@ impl WebStreamingSource {
 
     /// Whether number `n` can play right now, without doing anything.
     fn plan(&self, entries: &Entries, layout: &Layout, n: u8) -> Result<Plan, Refused> {
-        #[cfg(test)]
         self.plans.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (i, offset) = layout.locate(n).ok_or(Refused::plain("empty_preset"))?;
         let entry = &entries.entry[i];
