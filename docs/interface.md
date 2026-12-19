@@ -879,9 +879,9 @@ does not let through. The commands themselves, for a script:
     {"cmd":"ExtendSleepTimer","arg":15}
     {"cmd":"CancelSleepTimer"}
 
-`mode` is `immediate`, `fade` or `end_of_track`. `minutes` runs from 1 to
-600, the same bounds as an alarm's timer: a `SetSleepTimer` outside them is
-ignored (no timer, mode not remembered). `ExtendSleepTimer` with no timer
+`mode` is `immediate`, `fade` or `end_of_track`. `minutes` runs from 0 to
+600 (0 puts the deadline at now); an alarm's `sleep_after` stays 1 to 600. A
+`SetSleepTimer` outside the bounds is ignored (no timer, mode not remembered). `ExtendSleepTimer` with no timer
 running, or with 0, does nothing, and never leaves more than 600 minutes to
 run: past that it extends up to the ceiling only.
 
