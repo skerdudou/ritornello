@@ -32,10 +32,6 @@ the core to 0.2.0 forgets the alarms: note them first.
 - **Other** — an **auto** theme that follows the system; a switched-off plugin shows its version and kind; the empty Length column of files is gone.
 - The journal names who asked for an update; French, German, Spanish and Italian cover the new texts.
 
-Never tried on the Pi: the equalizer, the remote lock and its chime, the sleep
-timer and alarms, the phone pages on a real phone, the web streaming add
-dialog and its playlist numbers, the embedded-cover and slow-share fixes, the MPD changes (see
-docs/installation.md, "What has not been verified").
 
 ## What this release carries
 
