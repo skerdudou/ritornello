@@ -209,7 +209,7 @@ function fill(minutes: number) {
             data-sleep-custom-minutes
             type="number" inputmode="numeric" :min="SLEEP_TIMER_MIN" :max="SLEEP_TIMER_MAX" step="1"
             class="w-24"
-            :placeholder="t('sleep_timer_custom_placeholder')"
+            :placeholder="t('sleep_timer_custom_placeholder', { min: SLEEP_TIMER_MIN, max: SLEEP_TIMER_MAX })"
             :aria-label="t('sleep_timer_custom')"
             :aria-invalid="typedInvalid ? 'true' : undefined"
           />

@@ -2,7 +2,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import SleepTimerKey from './SleepTimerKey.vue'
 import { customMinutes, deviceNowMs, formatRemaining, remainingSeconds } from './sleepTimer'
-import { resetCatalog } from '../composables/useCatalog'
+import { resetCatalog, useCatalog } from '../composables/useCatalog'
 import type { PlayerPayload, SleepMode, SleepTimerState } from '../types'
 
 // The catalog is never loaded here: `t` answers with the key itself, which is
@@ -94,6 +94,20 @@ describe('SleepTimerKey', () => {
     expect(w.emitted('command')).toEqual([[{ cmd: 'SetSleepTimer', arg: { minutes: 45, mode: 'immediate' } }]])
     // The menu closes on its own: the choice is made.
     expect(menu()).toBeNull()
+  })
+
+  it("the field's hint states the core's bounds, 0 included", async () => {
+    // The hint was a fixed "1–600" left behind when 0 became a duration: it
+    // now names the very constants the field is validated against.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ sleep_timer_custom_placeholder: '{min}–{max}' }) }),
+    )
+    await useCatalog().reload()
+    const w = mountKey(payload())
+    await openMenu(w)
+    expect(inMenu('[data-sleep-custom-minutes]')!.getAttribute('placeholder')).toBe('0–600')
+    vi.unstubAllGlobals()
   })
 
   it('fills the field with a duration key, without starting anything', async () => {
