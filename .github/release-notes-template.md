@@ -1,27 +1,16 @@
-**Nothing to do** — replace the binaries. A device on 0.2.0 or on a 0.3.0
-beta updates from the page once "Offer prereleases" is ticked.
+**Nothing to do** — replace the binaries. A device on 0.2.0 updates from the
+page.
 <!-- Line 1 is checked by scripts/release-notes-guard.sh: it must open with
      "**Action required** — <what to do by hand>" when a systemd unit, a polkit
      rule, the updater or the mount helper changed since the previous release,
      or when the bootstrap PROTOCOL_VERSION or a contract major moved (wire
      break: install the core and every plugin together). -->
 
-**Ritornello 0.3.0-beta.7 — a sleep timer to the second, and web streaming playlists whose every video has a number.**
+**Ritornello 0.3.0 — equalizer, remote lock, sleep timer and alarms, phone-sized pages, and web streaming playlists numbered video by video.**
 
 **Before rolling back generic-input to 0.2.0**, remove the lock key's binding:
 the old binary would otherwise ignore every key of the remote. A rollback of
 the core to 0.2.0 forgets the alarms: note them first.
-
-## What's new since 0.3.0-beta.6
-
-- **Sleep timer** — the countdown follows the device's clock, not the phone's (a 2-minute timer no longer reads 2:23); 0 minutes is accepted ("end of track" when less than a minute is left); the keys are 5, 15, 30, 45 and 60 min.
-- **Web streaming playlists** — a playlist stays one row of the configuration but takes one number per playable video (the page shows "2–13"); pick a video by its number, next and previous go from video to video, then to the next row; moving the row moves its numbers.
-- The range follows the playlist on YouTube: each play re-reads it, and the rows after it renumber.
-- Up to 255 numbers; a playlist too long to fit keeps its last videos without a number of their own (they still play in sequence).
-- **Remote** — a +10 sequence that would go past 255 selects nothing.
-- **On a phone** — a swipe that starts on a reorder handle scrolls the list; preset pages keep their height; a bin icon uninstalls a plugin.
-
-Not yet verified on a real device: everything above.
 
 ## What's new since 0.2.0
 
@@ -34,7 +23,7 @@ Not yet verified on a real device: everything above.
 - **Sleep timer & alarms** — a sleep timer beside the standby key (immediate, fade, end of track), with a typed duration (0 to 600 min), +15 min, and a countdown on the device's clock.
 - Phone-style alarms on the config page: time, days, source, volume, optional "turn off after"; the console shows the timer and the next alarm.
 - **Web streaming** — links are added from a dialog and progress in the list; every change is saved at once (no Save button).
-- A playlist takes one number per video (up to 255 numbers in all), and its range follows the playlist on the site.
+- A playlist stays one row but takes one number per playable video (the page shows "2–13", up to 255 numbers in all); next and previous go from video to video; the range follows the playlist on the site.
 - Keep part of a single video (cut times to the millisecond, needs ffmpeg).
 - The square album art of an album track; a playlist can take the folder's `cover.jpg` alone.
 - Downloaded tracks are tagged with the site's own title, author and description.
