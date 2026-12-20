@@ -35,24 +35,12 @@ the core to 0.2.0 forgets the alarms: note them first.
 
 ## What this release carries
 
-This release carries the components whose own version moved since the
-previous one. When the bootstrap `PROTOCOL_VERSION` or the product's major changed, every
-component moved; when a wire contract's major changed, the core and every
-plugin that speaks it moved (the release script refuses a break that left one
-of them on its old number). A component missing from the assets below is
-unchanged, not removed — do not read its absence as a regression.
-
-**If a shared crate changed** (`ritornello-proto`, `ritornello-i18n`,
-`ritornello-plugin-sdk`, `ritornello-updater`) compatibly, nothing was
-republished for it: devices install on version inequality alone, so a
-component only reaches them under a new number. If the fix must reach a
-plugin, that plugin's version must have been bumped by hand in the same
-commit.
+Only the components that changed since the previous release. A component
+missing from the assets below is unchanged, not removed.
 
 The version in an attached file's name is that **component's** own version,
-not this release's tag: `ritornello-plugin-radio-0.2.1-<arch>.tar.gz` says
-nothing about the tag it ships under. Only `ritornello-plugins-<version>`,
-the bundle of every plugin, is named after this release's own tag.
+not this release's tag. Only `ritornello-plugins-<version>`, the bundle of
+every plugin, is named after this release's own tag.
 
 ## Architectures
 
