@@ -1759,7 +1759,7 @@ by tests on composed lines; nothing below has been observed on the device:
   records the position and one boundary is swallowed (the 5-minute cap then
   ends the wait); and on a CD resume, a `playlist-pos` 0 arriving before the
   disc is open could read chapter 0 against the resumed chapter as a
-  boundary and start the fade one track early;
+  boundary and enter standby one track early;
 - **stations whose ICY never changes** — a fixed slogan in place of the
   title, a stream whose `metadata` plugins stay silent, a third-party source
   that declares no identity — find no boundary and always reach the
