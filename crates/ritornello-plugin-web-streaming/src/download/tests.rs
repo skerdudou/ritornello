@@ -269,6 +269,37 @@ async fn an_album_whose_largest_picture_is_missing_gets_the_next_one() {
     assert_eq!(files.iter().filter(|f| f.ends_with(".webp")).count(), 3, "{files:?}");
 }
 
+/// The regression, seen on the Pi ("Expected a text item for PodcastUrl"):
+/// the cover is embedded after the tags are written, and that second save
+/// dropped an mp3's address.
+#[test]
+fn embedding_a_cover_keeps_the_tags_already_written() {
+    use lofty::file::TaggedFileExt;
+    use lofty::tag::ItemKey;
+    let Some(ffmpeg) = real_ffmpeg() else {
+        eprintln!("ffmpeg missing: skipping test");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let url = "https://www.youtube.com/watch?v=ByHqCGlI26E";
+    for (codec, muxer, ext) in [("aac", "ipod", "m4a"), ("libmp3lame", "mp3", "mp3")] {
+        let path = dir.path().join(format!("t.{ext}"));
+        tone(&ffmpeg, &path, codec, muxer);
+        let tags = Tags { title: Some("T".into()), description: Some("D".into()), url: Some(url.into()), track: Some(3), ..Tags::default() };
+        write_tags(&path, &tags).unwrap();
+        embed_cover(&path, JPEG).unwrap();
+        let file = lofty::read_from_path(&path).unwrap();
+        let tag = file.primary_tag().unwrap();
+        let value = tag.get(ItemKey::PodcastUrl).map(|i| i.value());
+        assert_eq!(value.and_then(|v| v.text().or_else(|| v.locator())), Some(url), "{ext}");
+        assert_eq!(tag.get_string(ItemKey::TrackTitle), Some("T"), "{ext}");
+        // `lofty` has no slot for a description in an mp3: only the m4a has it.
+        assert_eq!(tag.get_string(ItemKey::Description), (ext == "m4a").then_some("D"), "{ext}");
+        assert_eq!(tag.get_string(ItemKey::TrackNumber), Some("3"), "{ext}");
+        assert_eq!(front_cover(&path).map(|(_, b)| b).as_deref(), Some(JPEG), "{ext}");
+    }
+}
+
 #[test]
 fn a_png_or_a_webp_goes_inside_the_file_as_it_is() {
     let Some(ffmpeg) = real_ffmpeg() else {

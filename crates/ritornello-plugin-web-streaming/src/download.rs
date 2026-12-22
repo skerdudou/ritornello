@@ -652,7 +652,7 @@ pub fn embed_cover(path: &Path, picture: &[u8]) -> Result<(), String> {
     use lofty::config::WriteOptions;
     use lofty::file::{AudioFile, FileType, TaggedFileExt};
     use lofty::picture::{MimeType, Picture, PictureType};
-    use lofty::tag::Tag;
+    use lofty::tag::{ItemKey, Tag};
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     if !EMBEDDABLE.contains(&ext.as_str()) {
         return Err(format!("no cover is written into a .{ext} file"));
@@ -671,6 +671,13 @@ pub fn embed_cover(path: &Path, picture: &[u8]) -> Result<(), String> {
         Some("webp") => MimeType::Unknown("image/webp".into()),
         _ => MimeType::Jpeg,
     };
+    // `lofty` reads an mp3's address back as a locator and refuses to write
+    // one ("Expected a text item for PodcastUrl"): this second save dropped
+    // the address `write_tags` had just written. Put back as the text it was.
+    let url = tag.get(ItemKey::PodcastUrl).and_then(|i| i.value().locator()).map(str::to_string);
+    if let Some(url) = url {
+        tag.insert_text(ItemKey::PodcastUrl, url);
+    }
     tag.push_picture(Picture::unchecked(picture.to_vec()).pic_type(PictureType::CoverFront).mime_type(mime).build());
     file.save_to_path(path, WriteOptions::default()).map_err(|e| e.to_string())
 }
