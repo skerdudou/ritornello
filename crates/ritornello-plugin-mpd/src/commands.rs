@@ -786,9 +786,18 @@ fn status(inst: &Snapshot) -> Vec<String> {
         let total = inst.state.track.duration_s.unwrap_or(0);
         lines.push(line("time", format!("{position_s}:{total}")));
         lines.push(line("elapsed", seconds(position_s)));
+    } else if inst.playback() != Playback::Stopped {
+        // A stream whose position nobody knows: how long it has been
+        // listened to, as MPD does (see `state::Listening`). With a total of
+        // 0 and **no `duration`** even when the track's is known (Radio
+        // France announces it on a live stream): the two do not count the
+        // same thing, and a client would draw one as a fraction of the other.
+        // `currentsong` still gives that duration.
+        let elapsed = inst.listening.elapsed_s();
+        lines.push(line("time", format!("{elapsed}:0")));
+        lines.push(line("elapsed", seconds(elapsed)));
+        return lines;
     }
-    // Independent of the position: Radio France announces a track's duration
-    // on a live stream whose progress nobody knows.
     if let Some(duration) = inst.state.track.duration_s {
         lines.push(line("duration", seconds(duration)));
     }
@@ -809,13 +818,22 @@ fn currentsong(inst: &Snapshot) -> Vec<String> {
     // than no line, a client displays it as an empty artist. Only the title
     // has a fallback, the preset name — that is the station name, the only
     // thing we know about a stream with no ICY tag.
-    if let Some(title) = track.title.as_deref().or(inst.state.preset_name.as_deref()) {
+    let title = track.title.as_deref().or(inst.state.preset_name.as_deref());
+    if let Some(title) = title {
         lines.push(line("Title", title));
     }
     if let Some(artist) = &track.artist {
         lines.push(line("Artist", artist));
     }
-    if let Some(album) = &track.album {
+    // **The title stands in for a missing album, once its picture is here**
+    // (the owner's decision). M.A.L.P. asks for a picture only when the song
+    // has an `Album`, and again only when that changes, so a radio's songs
+    // never got one. The title and not the station: the station never
+    // changes, and neither would the picture. Only with the picture in hand,
+    // because the client remembers "none" for good: the `Album` appearing
+    // *is* what makes it ask, at a moment when the answer is certain.
+    let held = inst.cover.as_ref().is_some_and(|c| Some(c.href.as_str()) == track.cover_href.as_deref());
+    if let Some(album) = track.album.as_deref().or(title.filter(|_| held)) {
         lines.push(line("Album", album));
     }
     // `Date` is the tag's name in the MPD protocol, and it is free-form
@@ -2296,16 +2314,37 @@ mod tests {
     }
 
     #[test]
-    fn status_omits_the_time_when_the_position_is_unknown() {
+    fn status_gives_the_listening_time_when_the_position_is_unknown() {
         // A stream where a plugin announces the track's duration without
-        // tracking its progress: no invented `elapsed: 0.000`, but the
-        // duration stays.
+        // tracking its progress. The time listened to is not a position in
+        // that track: no `duration` beside it.
         let mut inst = snapshot_playing();
         inst.state.position_s = None;
         let lines = handle_ok(&inst, &["status"]);
-        assert!(!lines.iter().any(|l| l.starts_with("elapsed")), "{lines:?}");
-        assert!(!lines.iter().any(|l| l.starts_with("time")), "{lines:?}");
-        assert!(lines.contains(&"duration: 545.000".to_string()), "{lines:?}");
+        assert!(lines.contains(&"elapsed: 0.000".to_string()), "{lines:?}");
+        assert!(lines.contains(&"time: 0:0".to_string()), "{lines:?}");
+        assert!(!lines.iter().any(|l| l.starts_with("duration")), "{lines:?}");
+        assert!(handle_ok(&inst, &["currentsong"]).contains(&"duration: 545.000".to_string()));
+        // Stopped, nothing is being listened to.
+        let lines = handle_ok(&snapshot_stopped(), &["status"]);
+        assert!(!lines.iter().any(|l| l.starts_with("elapsed") || l.starts_with("time")), "{lines:?}");
+    }
+
+    #[test]
+    fn the_title_stands_in_for_a_missing_album_once_the_picture_is_held() {
+        let album = |inst: &Snapshot| handle_ok(inst, &["currentsong"]).into_iter().find(|l| l.starts_with("Album: "));
+        let mut inst = snapshot_with_cover(10);
+        inst.state.track.album = Some("Kind of Blue".into());
+        assert_eq!(album(&inst).as_deref(), Some("Album: Kind of Blue"), "a real album is never replaced");
+        inst.state.track.album = None;
+        inst.state.track.title = Some("So What".into());
+        assert_eq!(album(&inst).as_deref(), Some("Album: So What"));
+        // Announced and not here yet, or another track's: not yet.
+        let held = inst.cover.take();
+        assert_eq!(album(&inst), None);
+        inst.cover = held;
+        inst.state.track.cover_href = Some("/api/cover/other".into());
+        assert_eq!(album(&inst), None);
     }
 
     #[test]
