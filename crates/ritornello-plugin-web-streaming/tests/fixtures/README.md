@@ -21,6 +21,7 @@ SHA2-256SUMS), run on a workstation. `src/ytdlp.rs` reads them in its tests.
 | `playlist.json` | `https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI` (182 entries) | `entries` trimmed to the first 12. `playlist_count` still says 182, as yt-dlp wrote it. |
 | `playlist-with-unavailable.json` | `https://www.youtube.com/playlist?list=PLYwq8WOe86_xGmR7FrcJq8Sb7VW8K3Tt2` (162 entries) | `entries` trimmed to 7 of the 162 (original positions 48, 49, 50, 54, 55, 60, 69; they therefore are not contiguous), chosen to hold two `[Private video]`, one `[Deleted video]`, and one available video whose real title starts with `[` (`[ORIGINAL] Kid cussing ...`). `playlist_count` still says 162. |
 | `playlist-mix.json` | `https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ` (a YouTube Mix) | Captured on 2026-12-22 with yt-dlp 2026.12.12, `-I 1:3` and the plugin's `--extractor-args` added; the `_version` and `_format_sort_fields` keys removed, re-indented. The list itself carries no `thumbnails`: only its entries do. |
+| `playlist-album-404.json` | `https://www.youtube.com/playlist?list=OLAK5uy_mIs9UTQwszD0OpR9rgkS15V8UKhI2L76A` (20 entries) | Captured on 2026-12-22 as the Mix, without `-I`; `entries` trimmed to the first 3, the same two keys removed. Its `maxresdefault.jpg` answered 404, its `sddefault.jpg` a **png**, and its entries' `hqdefault.jpg` a **webp**. |
 
 ## Other sites
 

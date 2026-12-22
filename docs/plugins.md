@@ -3089,7 +3089,13 @@ a folder of a share, in the format chosen in the dialog:
   beside it, which the row says), or **beside it** as `<name>.jpg`, which
   `files` reads as that track's cover (see [the cover
   chain](#the-cover-chain)), never over an existing picture. No jpg
-  offered, or a failed fetch, is never a failure of the download.
+  offered, or a failed fetch, is never a failure of the download. The
+  format is read from the bytes, never from the address: YouTube answers a
+  webp or a png to addresses ending in `.jpg`. Such a picture is kept as it
+  is, never re-encoded, and `cover.jpg` or `<name>.jpg` above then ends in
+  `.png` or `.webp`; a webp does not go inside an m4a, which has no code for
+  it, and lands beside the file. When the largest one is missing (an album's 1200-pixel
+  one answers 404), the next sizes are tried, then the first video's.
 - **Jobs.** One at a time, one video at a time so one failure never stops a
   playlist; progress read from `--newline --progress-template`; cancellable;
   the last twenty are kept in `jobs.json`, and the page's "Clear finished"
@@ -3655,8 +3661,8 @@ Six contributors can resolve a cover, and the order among them is not a
 list of priorities written anywhere — it falls out of the layers and
 intentions described above.
 
-1. **`files`** — the track's own picture (`<track>.jpg`, `.jpeg` or
-   `.png` beside it: what the web-streaming plugin writes beside a single
+1. **`files`** — the track's own picture (`<track>.jpg`, `.jpeg`,
+   `.png` or `.webp` beside it: what the web-streaming plugin writes beside a single
    video), else a `folder.jpg` (or one of its aliases) sitting in the
    file's own directory, announced as a `CoverRef::Path` **on the
    Source's own channel** (see above): `files` stays a plain Source, and

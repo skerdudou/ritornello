@@ -3,7 +3,7 @@
 //!
 //! **Fetched by the plugin, never by the core.** The address comes from a
 //! probe, that is from remote data of any site; the plugin fetches it with
-//! the very function a download uses ([`crate::download::fetch_jpg`] behind
+//! the very function a download uses ([`crate::download::fetch_picture`] behind
 //! `Limits::fetch_cover`: https, a size cap, timeouts, and the network guard
 //! that refuses the local network on every address and redirect). The core is
 //! then handed a **path** (`CoverRef::Path`), which it reads without any
@@ -20,6 +20,8 @@
 //! **On disk**, `covers/<sha256 of the identity>.jpg` in the plugin's data
 //! directory: one file per video, whatever preset or list it plays from,
 //! written atomically, at most [`KEPT_COVERS`] of them (the oldest go first).
+//! `.jpg` is only its name: the bytes may be a png or a webp, and the core
+//! reads the format from them.
 
 use std::future::Future;
 use std::path::{Path, PathBuf};

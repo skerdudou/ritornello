@@ -195,6 +195,10 @@ pub struct Probe {
     pub entries: Vec<Video>,
     /// The thumbnail of the video, or the cover of the playlist.
     pub thumbnail_jpg: Option<String>,
+    /// The next best ones, best first: the largest may not exist. An
+    /// album's playlist lists a 1200-pixel `maxresdefault.jpg` that answers
+    /// 404, its 640-pixel one being the real art (measured 2026-12-22).
+    pub smaller_jpgs: Vec<String>,
 }
 
 pub(crate) fn kill_group(pgid: Option<u32>) {
@@ -372,7 +376,9 @@ pub fn parse_probe(json: &str) -> Result<Probe, ToolError> {
     let id = root["id"].as_str().ok_or_else(|| failed("no id"))?.to_string();
     let title = root["title"].as_str().ok_or_else(|| failed("no title"))?.to_string();
     let channel = root["channel"].as_str().or_else(|| root["uploader"].as_str()).map(str::to_string);
-    let thumbnail_jpg = largest_jpg(&root["thumbnails"]);
+    let mut jpgs = ranked_jpgs(&root["thumbnails"]).into_iter();
+    let thumbnail_jpg = jpgs.next();
+    let smaller_jpgs = jpgs.take(SMALLER_JPGS).collect();
     if is_live(&root) {
         return Err(ToolError::LiveStream);
     }
@@ -387,7 +393,7 @@ pub fn parse_probe(json: &str) -> Result<Probe, ToolError> {
         }
         other => return Err(failed(&format!("type {other:?}"))),
     };
-    Ok(Probe { kind, extractor, id, title, channel, url, entries, thumbnail_jpg })
+    Ok(Probe { kind, extractor, id, title, channel, url, entries, thumbnail_jpg, smaller_jpgs })
 }
 
 /// A live stream, or one announced and not started yet.
@@ -427,15 +433,25 @@ fn read_video(v: &Value) -> Option<Video> {
 /// it on a flat colour (an album track's, `tests/fixtures/video-music.json`).
 /// A video that is not an album's track lists no square. Failing any sized one, the best
 /// `preference` (yt-dlp lists the worst first) among the unsized ones, whose
-/// existence is a guess. A webp or png is never taken: the display side
-/// decodes jpg only.
+/// existence is a guess. An address naming a webp or a png is not taken: the
+/// `.jpg` twin is listed beside it. What a `.jpg` address *answers* is another
+/// matter, judged on the bytes (`download::picture_ext`).
 fn largest_jpg(thumbnails: &Value) -> Option<String> {
+    ranked_jpgs(thumbnails).into_iter().next()
+}
+
+/// How many addresses are kept behind the best one.
+const SMALLER_JPGS: usize = 2;
+
+/// Every `.jpg` of a `thumbnails` array, in [`largest_jpg`]'s order.
+fn ranked_jpgs(thumbnails: &Value) -> Vec<String> {
     // The address; whether it is a square big enough and its area, when
     // sized; its preference.
     type Candidate<'a> = (&'a str, Option<(bool, u64)>, i64);
-    let jpgs: Vec<Candidate> = thumbnails
-        .as_array()?
-        .iter()
+    let mut jpgs: Vec<Candidate> = thumbnails
+        .as_array()
+        .into_iter()
+        .flatten()
         .filter_map(|t| {
             let url = t["url"].as_str()?;
             if !names_a_jpg(&url::Url::parse(url).ok()?) {
@@ -449,9 +465,10 @@ fn largest_jpg(thumbnails: &Value) -> Option<String> {
             Some((url, area, t["preference"].as_i64().unwrap_or(0)))
         })
         .collect();
-    let sized = jpgs.iter().filter(|(_, area, _)| area.is_some()).max_by_key(|(_, area, _)| *area);
-    let best = sized.or_else(|| jpgs.iter().max_by_key(|(_, _, preference)| *preference));
-    best.map(|(url, _, _)| (*url).to_string())
+    // `None` sorts below any size. Ascending then reversed, so that of two
+    // equals the last listed comes first (yt-dlp lists the worst first).
+    jpgs.sort_by_key(|(_, area, preference)| (*area, if area.is_some() { 0 } else { *preference }));
+    jpgs.into_iter().rev().map(|(url, _, _)| url.to_string()).collect()
 }
 
 /// The side from which a square thumbnail is preferred to a larger one of
