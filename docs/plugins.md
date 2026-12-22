@@ -2204,7 +2204,13 @@ when it is the active one; `addid`'s position is ignored, there being no queue t
 insert into, and an index falling in a hole of a sparse list is refused just as
 `playid` refuses it. `clear` answers OK and does nothing: there is no queue to
 empty, and an `ACK` there would abort the `clear`/`add`/`play` list a client
-sends to play a track — the refusal would cost exactly the feature. The client
+sends to play a track — the refusal would cost exactly the feature. The `play`
+that ends such a sequence carries a rank the client **deduced** (the last one
+after an `add`, 0 after a `load`), which means nothing in a queue that did not
+grow: right after an `add` it starts nothing more, the entry being chosen, and
+right after a `load` it is read in the source just loaded, whose frame may not
+have come back yet. Only `status` and `currentsong` may stand in between, since
+that is where a client reads the length it deduces the rank from. The client
 re-reads `status` and finds the queue unchanged: a benign surprise, against a
 gesture that works.
 
@@ -2320,6 +2326,7 @@ other hand, are **dense**. The mapping is therefore:
 | `Id`, `songid` | the preset index as-is — sparse, ≥ 1 |
 | `Pos`, `song` | the **rank** in the list returned — dense, 0-based |
 | `play <POS>` | the index found at that rank, never `POS + 1` |
+| `play -1`, `playid -1` | the current song: the Play key, or nothing when already playing — what M.A.L.P.'s play button sends after a Stop |
 | `playid <ID>` | `Select(ID)`, but only after checking the id is really *in* the list |
 | `playlistlength` | the **length** of the list, never the maximum index |
 

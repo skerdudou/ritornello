@@ -36,7 +36,8 @@ pub enum Outcome {
     /// behavior — it asked to be told about a change that never happens.
     /// Task 8 must therefore not treat the empty list as an `OK`.
     Wait(Vec<Subsystem>),
-    /// `noidle` received while not waiting: a bare `OK`.
+    /// `noidle` received while not waiting: **nothing at all is written**,
+    /// not even an `OK` (see the session's arm).
     Cancel,
     /// A **binary** response: `albumart` and `readpicture`.
     ///
@@ -1328,6 +1329,9 @@ fn play(inst: &Snapshot, index: usize, args: &[String]) -> Outcome {
         // that is for it to decide, not for this plugin).
         return Outcome::acting(Command::PlayPause);
     };
+    if arg == "-1" {
+        return play_current(inst);
+    }
     let Ok(position) = arg.parse::<usize>() else {
         return Outcome::Reject(ack(Ack::Arg, index, "play", "need a positive integer"));
     };
@@ -1337,7 +1341,91 @@ fn play(inst: &Snapshot, index: usize, args: &[String]) -> Outcome {
     }
 }
 
+/// `play -1` / `playid -1`: "the current song", which MPD accepts. M.A.L.P.'s
+/// play button sends it whenever `status` named no `song`, that is after
+/// every Stop, and it used to get an `ACK`: the button did nothing. The Play
+/// key, except that something already playing is left alone — asking to play
+/// never pauses.
+fn play_current(inst: &Snapshot) -> Outcome {
+    if inst.playback() == Playback::Playing {
+        return Outcome::ok();
+    }
+    Outcome::acting(Command::PlayPause)
+}
+
+/// What the commands just before a `play` put in the queue, as the client
+/// sees it.
+///
+/// MPD clients play something in two gestures: put it in the queue, then
+/// `play` it by the rank they **deduce** — the last one after an `add`
+/// (M.A.L.P. reads `playlistlength` and sends it minus one), 0 after a
+/// `load`. Here `add` already plays the entry and the queue does not grow,
+/// so that rank, read against the queue, named another entry: touching a
+/// track of a playlist launched the source's **last** preset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Queued {
+    /// An `add`/`addid`: the entry is already chosen.
+    Added,
+    /// A `load` of this source, whose state frame may not have come back
+    /// yet: the snapshot's queue can still be the previous source's.
+    Loaded(String),
+}
+
+/// What `args`, just handled as `outcome`, leaves for the next command. Only
+/// what a client asks *between* the two gestures (`status`, `currentsong`,
+/// what M.A.L.P. reads the length from) keeps `before`; anything else, and
+/// a refusal, ends the sequence.
+pub fn queued_after(args: &[String], outcome: &Outcome, before: Option<Queued>) -> Option<Queued> {
+    if !matches!(outcome, Outcome::Reply { .. }) {
+        return None;
+    }
+    match args.first().map(String::as_str) {
+        Some("add" | "addid") => Some(Queued::Added),
+        Some("load") => args.get(1).cloned().map(Queued::Loaded),
+        Some("status" | "currentsong") => before,
+        _ => None,
+    }
+}
+
+/// `play`/`playid` right after an `add` or a `load` (see [`Queued`]). `None`
+/// when `args` is not one of them: `handle` then answers as usual.
+pub fn play_queued(inst: &Snapshot, index: usize, args: &[String], queued: &Queued) -> Option<Outcome> {
+    let name = args.first().map(String::as_str)?;
+    if !matches!(name, "play" | "playid") {
+        return None;
+    }
+    let source = match queued {
+        // Already playing: the `add` chose it.
+        Queued::Added => return Some(Outcome::ok()),
+        Queued::Loaded(source) => source,
+    };
+    // Without a rank, `load` has started the source already, and the Play
+    // key would pause it.
+    let rank = match args.get(1).map(String::as_str) {
+        None | Some("-1") => return Some(Outcome::ok()),
+        Some(rank) => rank,
+    };
+    let entries = source_entries(inst, inst.source_catalog(source)?);
+    // A source that cannot enumerate (the cd) and is not active yet: its
+    // entries are unknown, and `load` starts it where it should.
+    if entries.is_empty() && matches!(rank, "0") {
+        return Some(Outcome::ok());
+    }
+    let chosen = if name == "play" {
+        rank.parse().ok().and_then(|position| position_to_index(&entries, position))
+    } else {
+        rank.parse().ok().filter(|id| index_exists(&entries, *id))
+    };
+    Some(match chosen {
+        Some(preset) => Outcome::acting(Command::Select(preset)),
+        None => Outcome::Reject(ack(Ack::Arg, index, name, "bad song index")),
+    })
+}
+
 fn playid(inst: &Snapshot, index: usize, args: &[String]) -> Outcome {
+    if args.first().is_some_and(|a| a == "-1") {
+        return play_current(inst);
+    }
     let Some(id) = args.first().and_then(|a| a.parse::<u8>().ok()) else {
         return Outcome::Reject(ack(Ack::Arg, index, "playid", "need a positive integer"));
     };
@@ -2794,6 +2882,16 @@ mod tests {
         // The Play key, not a selection.
         let inst = snapshot_stopped();
         assert_eq!(cmds(&inst, &["play"]), vec![Command::PlayPause]);
+    }
+
+    #[test]
+    fn play_minus_one_is_the_current_song_and_never_pauses() {
+        for name in ["play", "playid"] {
+            assert_eq!(cmds(&snapshot_stopped(), &[name, "-1"]), vec![Command::PlayPause], "{name}");
+            assert_eq!(cmds(&snapshot_paused(), &[name, "-1"]), vec![Command::PlayPause], "{name}");
+            assert_eq!(cmds(&snapshot_playing(), &[name, "-1"]), Vec::<Command>::new(), "{name}");
+            assert!(matches!(handle_words(&snapshot_stopped(), 0, &[name, "-2"]), Outcome::Reject(_)));
+        }
     }
 
     // ------------------------------------------------------------------
