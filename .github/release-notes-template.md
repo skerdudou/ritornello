@@ -1,37 +1,25 @@
-**Nothing to do** — replace the binaries. A device on 0.2.0 updates from the
-page.
+**Nothing to do** — replace the binaries. A device on 0.3.0 updates from the
+page, with "Offer prereleases" ticked.
 <!-- Line 1 is checked by scripts/release-notes-guard.sh: it must open with
      "**Action required** — <what to do by hand>" when a systemd unit, a polkit
      rule, the updater or the mount helper changed since the previous release,
      or when the bootstrap PROTOCOL_VERSION or a contract major moved (wire
      break: install the core and every plugin together). -->
 
-**Ritornello 0.3.0 — equalizer, remote lock, sleep timer and alarms, phone-sized pages, and web streaming playlists numbered video by video.**
+**Ritornello 0.3.1-beta.1 — YouTube covers, M.A.L.P., and a sleep timer that stops with the track.**
 
-**Before rolling back generic-input to 0.2.0**, remove the lock key's binding:
-the old binary would otherwise ignore every key of the remote. A rollback of
-the core to 0.2.0 forgets the alarms: note them first.
+## What's new since 0.3.0
 
-## What's new since 0.2.0
+- **Sleep timer** — "After the track" goes to standby as soon as the track ends, instead of fading out over the next one.
+- **Web streaming** — YouTube covers are back: the folder's, each track's, and the one shown while playing. YouTube now answers png or webp pictures; they are kept as they are, so a folder may hold `cover.png`. A webp cannot go inside an m4a: it is put beside the file.
+- A Mix, which has no picture of its own, takes its first video's.
+- An mp3 keeps its YouTube address when its cover is put inside.
+- "Failed to fetch" no longer stays on the page once the connection is back, and a failed yt-dlp download says why.
+- **Files** — a downloaded m4a or mp3 shows its YouTube link while it plays.
+- **MPD clients (M.A.L.P.)** — playing a playlist's track plays that track, not the source's last preset; the play button works after a stop.
+- Covers for songs without an album (the title stands in for it), and an elapsed time that no longer restarts every 30 s on a stream.
 
-- **Equalizer** — 10 bands on the Configuration page, for every source; seven presets plus your own; automatic anti-clipping compensation.
-- **Remote lock & chime** — hold a key bound to "Lock (long press)" 2 s, or tap the padlock in the Player card: the remote ignores every other key.
-- The displays show LOCKED / UNLOCKED; a soft chime (five to choose from, or none, with a preview, four volume levels) plays on each change.
-- **MCE remote preset** — Clear is the lock key; red and green toggle random and repeat; Video, Audio and TV pick the cd, files and radio sources.
-- **On a phone** — every page fits a 412 px screen; reorder lists by finger with the ⠿ handle.
-- Presets as a scrolling list or swiped pages; pinch, pan and double tap on the enlarged cover; volume in steps of 5, heard while dragging.
-- **Sleep timer & alarms** — a sleep timer beside the standby key (immediate, fade, end of track), with a typed duration (0 to 600 min), +15 min, and a countdown on the device's clock.
-- Phone-style alarms on the config page: time, days, source, volume, optional "turn off after"; the console shows the timer and the next alarm.
-- **Web streaming** — links are added from a dialog and progress in the list; every change is saved at once (no Save button).
-- A playlist stays one row but takes one number per playable video (the page shows "2–13", up to 255 numbers in all); next and previous go from video to video; the range follows the playlist on the site.
-- Keep part of a single video (cut times to the millisecond, needs ffmpeg).
-- The square album art of an album track; a playlist can take the folder's `cover.jpg` alone.
-- Downloaded tracks are tagged with the site's own title, author and description.
-- **Files** — a track's embedded cover, tags and lyrics now follow every track change; a cover on a slow share is retried, and the title stays right when the share drops.
-- **MPD clients** — volume in steps of 5, mute that restores, covers for album tracks.
-- **Other** — an **auto** theme that follows the system; a switched-off plugin shows its version and kind; the empty Length column of files is gone.
-- The journal names who asked for an update; French, German, Spanish and Italian cover the new texts.
-
+Tracks already downloaded are not changed: download them again to get their cover.
 
 ## What this release carries
 
