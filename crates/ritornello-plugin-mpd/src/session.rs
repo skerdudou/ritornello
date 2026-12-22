@@ -14,7 +14,7 @@
 //! stays pure, and is tested without a socket.
 
 use crate::commands::{
-    cover_may_still_arrive, handle, Binary, Outcome, MAX_CHUNK,
+    cover_may_still_arrive, handle, play_queued, queued_after, Binary, Outcome, Queued, MAX_CHUNK,
     MAX_CHUNK_CAP,
 };
 use crate::state::{SharedState, Snapshot, Subsystem};
@@ -349,6 +349,9 @@ struct Connection {
     /// one: what tells a slider being dragged from a button being pressed
     /// (see `commands::snap_setvol`).
     last_setvol: Option<u8>,
+    /// What this client has just put in the queue, for the `play` that
+    /// follows (see `commands::Queued`).
+    queued: Option<Queued>,
 }
 
 /// What the session must do after a batch of commands.
@@ -512,7 +515,7 @@ pub async fn serve(stream: TcpStream, state: Arc<SharedState>, cmd_tx: mpsc::Sen
     // read through a `status` is the acceptable direction of error: a
     // spurious wakeup costs it a redundant query, a missed wakeup costs it
     // the correctness of its screen.
-    let mut connection = Connection { seen: state.versions().await, binary_limit: MAX_CHUNK, last_setvol: None };
+    let mut connection = Connection { seen: state.versions().await, binary_limit: MAX_CHUNK, last_setvol: None, queued: None };
 
     // The accumulated commands of an in-progress list, `None` outside a list.
     // An `Option<Vec<_>>` rather than a `Vec` plus a boolean: "not in a list"
@@ -642,6 +645,14 @@ pub async fn serve(stream: TcpStream, state: Arc<SharedState>, cmd_tx: mpsc::Sen
                 with_ok = true;
                 list_bytes = 0;
             }
+            // `noidle` received outside a wait: **nothing is written**, as in
+            // MPD ("do nothing if the client wasn't idling"). It happens when
+            // the client's `noidle` crosses our `changed:`, which already was
+            // the whole answer to its `idle`. The `OK` this used to add was
+            // read as the answer to its next command, and the real one as the
+            // answer to the command after: M.A.L.P. showed a stopped device
+            // at volume 0.
+            "noidle" => {}
             _ => {
                 let batch = std::slice::from_ref(&args);
                 match execute(&mut lines, &mut writer, &state, &cmd_tx, batch, false, &mut connection)
@@ -678,7 +689,7 @@ async fn execute(
     with_ok: bool,
     connection: &mut Connection,
 ) -> Result<Next> {
-    let Connection { seen, binary_limit, last_setvol } = connection;
+    let Connection { seen, binary_limit, last_setvol, queued } = connection;
     let mut output = Response::default();
     for (index, args) in batch.iter().enumerate() {
         // **A single snapshot, read before `handle`.** One lock acquisition
@@ -700,7 +711,13 @@ async fn execute(
         if cover_may_still_arrive(&snapshot, args) {
             snapshot = wait_cover(state, snapshot).await;
         }
-        match handle(&snapshot, index, args, *binary_limit, *last_setvol) {
+        let before = queued.take();
+        let outcome = before
+            .as_ref()
+            .and_then(|q| play_queued(&snapshot, index, args, q))
+            .unwrap_or_else(|| handle(&snapshot, index, args, *binary_limit, *last_setvol));
+        *queued = queued_after(args, &outcome, before);
+        match outcome {
             Outcome::Reply { lines: reply_lines, cmds } => {
                 if !emit(state, cmd_tx, &cmds).await {
                     return Ok(Next::Close);
@@ -739,14 +756,10 @@ async fn execute(
                     return Ok(Next::Continue);
                 }
             }
-            // `noidle` received outside a wait: a bare `OK`, and inside a
-            // list a `list_OK` like any other command without lines.
-            //
-            // Pushed **without checking the cap**, unlike the arm above:
-            // eight bytes per command, so 16 KiB at worst for an entire batch
-            // of `noidle`, which the command count already bounds. This is
-            // what carries the residue past the cap to some thirty
-            // kibibytes, and not to a single command's response.
+            // `noidle` in a list, the only way it gets here (`serve` drops
+            // the one received alone): a command without lines, like any
+            // other. Pushed without checking the cap: eight bytes per
+            // command, which the command count already bounds.
             Outcome::Cancel => {
                 if with_ok {
                     output.push("list_OK".to_string());
@@ -1512,6 +1525,20 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_noidle_that_crosses_the_wakeup_gets_no_answer_of_its_own() {
+        let (s, _rx) = server().await;
+        let mut c = s.client_ready().await;
+        c.send_frame("idle").await;
+        s.state.apply_state(mixer_frame(40)).await;
+        assert_eq!(c.response().await, vec!["changed: mixer".to_string(), "OK".to_string()]);
+        // The client had not read that yet when it wrote its `noidle`.
+        c.send_frame("noidle").await;
+        c.send_frame("status").await;
+        let next = c.response().await;
+        assert!(next.contains(&"volume: 40".to_string()), "the status, not a stray OK: {next:?}");
+    }
+
+    #[tokio::test]
     async fn a_command_during_a_wait_cancels_the_wait_then_is_executed() {
         // **An accounting test, not a content one.** The client writes two
         // lines (`idle`, `status`) and must receive **two** terminators. This
@@ -1777,6 +1804,65 @@ mod tests {
         assert_eq!(rx.recv().await.unwrap().cmd, Command::Mute);
         assert_eq!(published_volume(&mut c).await, "volume: 65", "the second tap brings the volume back");
         assert!(rx.try_recv().is_err(), "nothing but the two toggles");
+    }
+
+    /// Two sources, the radio active: what M.A.L.P. browses as playlists.
+    async fn two_playlists(s: &Server) {
+        let list = |name: &str, presets: &[u8]| ritornello_proto::SourceCatalog {
+            name: name.into(),
+            presets: presets.iter().map(|i| ritornello_proto::Preset { index: *i, name: format!("{name} {i}") }).collect(),
+            icon: None,
+        };
+        let sources = vec![list("radio", &[1, 2, 3]), list("files", &[4, 7]), list("cd", &[])];
+        s.state.apply_catalog(ritornello_proto::SourcesCatalog { sources }).await;
+        s.state.apply_state(PlayerState { source: "radio".into(), preset_count: Some(3), ..Default::default() }).await;
+    }
+
+    /// Sends `sequence`, every answer an `OK`, and returns what reached the
+    /// core.
+    async fn sent_to_the_core(sequence: &[&str]) -> Vec<Command> {
+        let (s, mut rx) = server().await;
+        two_playlists(&s).await;
+        let mut c = s.client_ready().await;
+        for command in sequence {
+            c.send_frame(command).await;
+            let answer = c.response().await;
+            assert_eq!(answer.last().map(String::as_str), Some("OK"), "{command}: {answer:?}");
+        }
+        std::iter::from_fn(|| rx.try_recv().ok()).map(|m| m.cmd).collect()
+    }
+
+    #[tokio::test]
+    async fn malp_playing_a_playlist_track_plays_that_track() {
+        // M.A.L.P.'s "play" on a track (`MPDQueryHandler`, ACTION_PLAY_SONG):
+        // add it, read the length, play the last rank. The queue does not
+        // grow here, so that rank was the radio's last preset.
+        let sent = sent_to_the_core(&["add \"ritornello://radio/1\"", "status", "play 2"]).await;
+        assert_eq!(sent, [Command::Select(1)]);
+        let sent = sent_to_the_core(&["add \"ritornello://files/4\"", "status", "play 2"]).await;
+        assert_eq!(sent, [Command::SelectSource("files".into()), Command::Select(4)]);
+        // The replace-and-play of other clients, a rank of 0.
+        let sent = sent_to_the_core(&["clear", "addid \"ritornello://radio/3\"", "play 0"]).await;
+        assert_eq!(sent, [Command::Select(3)]);
+        // Once the client has done something else, a rank is a rank again.
+        let sent = sent_to_the_core(&["add \"ritornello://radio/1\"", "playlistinfo", "play 2"]).await;
+        assert_eq!(sent, [Command::Select(1), Command::Select(3)]);
+    }
+
+    #[tokio::test]
+    async fn malp_playing_a_playlist_reads_the_rank_in_that_playlist() {
+        // ACTION_PLAY_PLAYLIST. No state frame has come back: the snapshot
+        // still says the radio plays, whose first preset is 1.
+        let sent = sent_to_the_core(&["clear", "load \"files\"", "play 0"]).await;
+        assert_eq!(sent, [Command::SelectSource("files".into()), Command::Select(4)]);
+        // The cd names no entry: choosing it is enough to play it.
+        let sent = sent_to_the_core(&["clear", "load \"cd\"", "play 0"]).await;
+        assert_eq!(sent, [Command::SelectSource("cd".into())]);
+    }
+
+    #[tokio::test]
+    async fn malp_play_button_after_a_stop_plays() {
+        assert_eq!(sent_to_the_core(&["status", "play -1"]).await, [Command::PlayPause]);
     }
 
     #[tokio::test]
