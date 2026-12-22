@@ -584,8 +584,27 @@ pub type CoverFetch = Arc<dyn Fn(String) -> Pin<Box<dyn Future<Output = Option<V
 
 const COVER_MAX_BYTES: usize = 5 * 1024 * 1024;
 
-fn is_jpeg(bytes: &[u8]) -> bool {
-    bytes.starts_with(&[0xFF, 0xD8, 0xFF])
+/// The extensions a picture is written with, and read back by `files`.
+const PICTURE_EXTS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
+
+/// The extension of a picture, judged on its first bytes; `None` when it is
+/// none the device shows (the core's `image_type` knows the same three).
+///
+/// **Never on the address**: YouTube serves a webp for a video's
+/// `hqdefault.jpg?sqp=…`, and a png for an album's `sddefault.jpg`, whatever
+/// the `Accept` header asks (measured 2026-12-22). When only a jpeg was
+/// taken here, no picture of a YouTube playlist got through any more, and
+/// nothing said so.
+pub fn picture_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("jpg")
+    } else if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("png")
+    } else if bytes.len() >= 12 && bytes.starts_with(b"RIFF") && &bytes[8..12] == b"WEBP" {
+        Some("webp")
+    } else {
+        None
+    }
 }
 
 /// An address a cover may be fetched from: https, the default port, no
@@ -598,9 +617,9 @@ pub fn cover_url_ok(url: &str) -> bool {
 }
 
 /// The picture at `url`, when the guard lets every address on the way
-/// through, it answers in time, is small enough and really is a jpeg. Every
+/// through, it answers in time, is small enough and really is a picture. Every
 /// failure is `None`: a cover is a nicety.
-pub async fn fetch_jpg(url: &str, connect: Duration, total: Duration, guard: &Guard) -> Option<Vec<u8>> {
+pub async fn fetch_picture(url: &str, connect: Duration, total: Duration, guard: &Guard) -> Option<Vec<u8>> {
     let url = url::Url::parse(url).ok()?;
     if !(guard.url_ok)(&url) {
         return None;
@@ -617,7 +636,7 @@ pub async fn fetch_jpg(url: &str, connect: Duration, total: Duration, guard: &Gu
         }
         body.extend_from_slice(&chunk);
     }
-    is_jpeg(&body).then_some(body)
+    picture_ext(&body).is_some().then_some(body)
 }
 
 /// The containers `lofty` writes a picture into: m4a (`covr`), mp3 (an ID3v2
@@ -625,10 +644,11 @@ pub async fn fetch_jpg(url: &str, connect: Duration, total: Duration, guard: &Gu
 /// YouTube's original usually is, is not one of them.
 pub const EMBEDDABLE: [&str; 4] = ["m4a", "mp3", "opus", "ogg"];
 
-/// Writes `jpg` into the audio file at `path` as its front cover, in place.
+/// Writes `picture` into the audio file at `path` as its front cover, in
+/// place, as it is: never re-encoded, whatever its format.
 /// Refused before anything is read when the extension is not one of
 /// [`EMBEDDABLE`].
-pub fn embed_cover(path: &Path, jpg: &[u8]) -> Result<(), String> {
+pub fn embed_cover(path: &Path, picture: &[u8]) -> Result<(), String> {
     use lofty::config::WriteOptions;
     use lofty::file::{AudioFile, FileType, TaggedFileExt};
     use lofty::picture::{MimeType, Picture, PictureType};
@@ -646,7 +666,12 @@ pub fn embed_cover(path: &Path, jpg: &[u8]) -> Result<(), String> {
         file.insert_tag(Tag::new(tag_type));
     }
     let tag = file.tag_mut(tag_type).ok_or("the tag could not be made")?;
-    tag.push_picture(Picture::unchecked(jpg.to_vec()).pic_type(PictureType::CoverFront).mime_type(MimeType::Jpeg).build());
+    let mime = match picture_ext(picture) {
+        Some("png") => MimeType::Png,
+        Some("webp") => MimeType::Unknown("image/webp".into()),
+        _ => MimeType::Jpeg,
+    };
+    tag.push_picture(Picture::unchecked(picture.to_vec()).pic_type(PictureType::CoverFront).mime_type(mime).build());
     file.save_to_path(path, WriteOptions::default()).map_err(|e| e.to_string())
 }
 
@@ -863,11 +888,16 @@ async fn place_track_cover(ctx: &Ctx, dir: &Path, stem: &str, ext: &str, mode: C
     let mode = if mode == CoverMode::Folder { CoverMode::Separate } else { mode };
     let mut notes = Vec::new();
     let embeddable = EMBEDDABLE.contains(&ext.to_ascii_lowercase().as_str());
-    let beside = dir.join(format!("{stem}.jpg"));
+    // Under any extension: the picture's own is only known once fetched, and
+    // two pictures of one name would leave `files` to choose.
+    let names: Vec<PathBuf> = PICTURE_EXTS.iter().map(|x| dir.join(format!("{stem}.{x}"))).collect();
+    let taken = |names: &[PathBuf]| -> std::io::Result<bool> {
+        names.iter().try_fold(false, |found, n| Ok(found || n.try_exists()?))
+    };
     let beside_free = || {
-        let probe = beside.clone();
+        let names = names.clone();
         // A name that cannot be judged is not free either.
-        async move { matches!(blocking(ctx.limits.fs, move || probe.try_exists()).await, Ok(false)) }
+        async move { matches!(blocking(ctx.limits.fs, move || taken(&names)).await, Ok(false)) }
     };
     if mode == CoverMode::Separate || !embeddable {
         if mode == CoverMode::Embedded {
@@ -879,12 +909,12 @@ async fn place_track_cover(ctx: &Ctx, dir: &Path, stem: &str, ext: &str, mode: C
         }
     }
     let Some(bytes) = (ctx.limits.fetch_cover)(url.to_string()).await else {
-        tracing::info!("no cover fetched for {stem}");
+        tracing::warn!("no cover fetched for {stem}");
         return notes;
     };
     if mode == CoverMode::Embedded && embeddable {
-        let (track, jpg) = (dir.join(format!("{stem}.{ext}")), bytes.clone());
-        match blocking(ctx.limits.embed, move || embed_cover(&track, &jpg).map_err(std::io::Error::other)).await {
+        let (track, picture) = (dir.join(format!("{stem}.{ext}")), bytes.clone());
+        match blocking(ctx.limits.embed, move || embed_cover(&track, &picture).map_err(std::io::Error::other)).await {
             Ok(()) => return notes,
             Err(e) => {
                 tracing::warn!("cover not embedded into {stem}.{ext}: {e}");
@@ -896,9 +926,10 @@ async fn place_track_cover(ctx: &Ctx, dir: &Path, stem: &str, ext: &str, mode: C
             }
         }
     }
+    let beside = dir.join(format!("{stem}.{}", picture_ext(&bytes).unwrap_or("jpg")));
     let written = blocking(ctx.limits.fs, move || {
         // Judged again at the write: a cover is never written over a file.
-        if beside.try_exists()? {
+        if taken(&names)? {
             return Ok(false);
         }
         write_atomically(&beside, &bytes).map_err(std::io::Error::other)?;
@@ -945,7 +976,7 @@ impl Default for Limits {
             ffmpeg: Arc::new(|| None),
             fetch_cover: Arc::new(move |url| {
                 Box::pin(async move {
-                    fetch_jpg(&url, connect, total, &Guard::system()).await
+                    fetch_picture(&url, connect, total, &Guard::system()).await
                 })
             }),
         }
@@ -1056,6 +1087,7 @@ async fn contents(ctx: &Ctx, entry: &Entry) -> Result<Probe, String> {
         url: Some(entry.url.clone()),
         entries: videos,
         thumbnail_jpg: None,
+        smaller_jpgs: Vec::new(),
     })
 }
 
@@ -1082,7 +1114,8 @@ async fn subfolder(resolved: &Resolved, name: String, deadline: Duration) -> Res
 }
 
 /// The pictures a playlist's `cover.jpg` may come from, best first: the
-/// playlist's own, then that of its first downloadable video. YouTube gives
+/// playlist's own by decreasing size (the largest an album's playlist lists
+/// answers 404), then that of its first downloadable video. YouTube gives
 /// a Mix (`list=RD…`) no picture of its own (measured with yt-dlp
 /// 2026.12.12, `tests/fixtures/playlist-mix.json`), and neither does the
 /// cached list a failed probe falls back to: the folder then had no
@@ -1090,15 +1123,16 @@ async fn subfolder(resolved: &Resolved, name: String, deadline: Duration) -> Res
 /// first video's.
 fn folder_covers(probe: &Probe) -> Vec<&str> {
     let first = probe.entries.iter().filter(|v| v.available && v.play_url().is_some()).find_map(|v| v.thumbnail_jpg.as_deref());
-    let mut urls: Vec<&str> = probe.thumbnail_jpg.as_deref().into_iter().chain(first).collect();
+    let mut urls: Vec<&str> = probe.thumbnail_jpg.iter().chain(&probe.smaller_jpgs).map(String::as_str).chain(first).collect();
     urls.dedup();
     urls
 }
 
-/// A playlist's cover: `cover.jpg` in its own folder, replacing the previous
-/// one (the folder is the playlist's), from the first of `urls` that answers.
+/// A playlist's cover: `cover.jpg` (or `.png`, `.webp`: the format the site
+/// answered) in its own folder, from the first of `urls` that answers. It
+/// replaces the previous one, whatever its format: the folder is the
+/// playlist's, and `files` would otherwise keep showing the older.
 async fn place_cover(ctx: &Ctx, dir: &Path, urls: &[&str]) {
-    let path = dir.join("cover.jpg");
     let mut found = None;
     for url in urls {
         found = (ctx.limits.fetch_cover)(url.to_string()).await;
@@ -1110,7 +1144,19 @@ async fn place_cover(ctx: &Ctx, dir: &Path, urls: &[&str]) {
         tracing::warn!("no cover for {}: {} address(es) tried, none gave a picture", dir.display(), urls.len());
         return;
     };
-    let written = blocking(ctx.limits.fs, move || write_atomically(&path, &bytes).map_err(std::io::Error::other)).await;
+    let ext = picture_ext(&bytes).unwrap_or("jpg");
+    let folder = dir.to_path_buf();
+    let written = blocking(ctx.limits.fs, move || {
+        write_atomically(&folder.join(format!("cover.{ext}")), &bytes).map_err(std::io::Error::other)?;
+        for other in PICTURE_EXTS.iter().filter(|x| **x != ext) {
+            match std::fs::remove_file(folder.join(format!("cover.{other}"))) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    })
+    .await;
     if let Err(e) = written {
         tracing::warn!("cover not written in {}: {e}", dir.display());
     }

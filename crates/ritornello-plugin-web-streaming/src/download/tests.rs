@@ -226,6 +226,73 @@ async fn serve(headers_extra: &'static str, body: Vec<u8>, stall: bool) -> Strin
 }
 
 const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n123";
+const WEBP: &[u8] = b"RIFF\x04\0\0\0WEBPVP8 ";
+
+/// What YouTube really answers to a `.jpg` address (see `picture_ext`).
+#[tokio::test]
+async fn a_png_or_a_webp_behind_a_jpg_address_is_a_picture_too() {
+    for (bytes, ext) in [(JPEG, Some("jpg")), (PNG, Some("png")), (WEBP, Some("webp")), (&b"<html>"[..], None), (&b"RIFF1234WAVE"[..], None)] {
+        assert_eq!(picture_ext(bytes), ext);
+        let url = serve("", bytes.to_vec(), false).await;
+        let got = fetch_picture(&url, Duration::from_secs(2), Duration::from_secs(5), &trusting()).await;
+        assert_eq!(got, ext.map(|_| bytes.to_vec()), "{ext:?}");
+    }
+}
+
+/// The owner's album, as YouTube answers it: the largest picture is a 404,
+/// the next one a png, and every track's a webp. Its folder had no cover and
+/// its tracks no picture.
+#[tokio::test]
+async fn an_album_whose_largest_picture_is_missing_gets_the_next_one() {
+    let mut s = setup(&fixture_path("playlist-album-404.json"), "", None);
+    s.ctx.limits.fetch_cover = Arc::new(|url| {
+        let bytes = if url.contains("/maxresdefault.jpg") {
+            None
+        } else if url.contains("/sddefault.jpg") {
+            Some(PNG.to_vec())
+        } else {
+            Some(WEBP.to_vec())
+        };
+        Box::pin(async move { bytes })
+    });
+    let folder = s.resolved.dir.join("Album");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("cover.jpg"), b"old").unwrap();
+    let choices = Choices { name: Some("Album".into()), ..choosing(Format::Original, CoverMode::Separate) };
+    let (end, events) = run_choosing(&s, &playlist_entry(), &choices, &Cancel::new()).await;
+    assert_eq!(end, PresetEnd::Finished);
+    assert!(notes(&events).is_empty(), "{events:?}");
+    assert_eq!(std::fs::read(folder.join("cover.png")).unwrap(), PNG);
+    assert!(!folder.join("cover.jpg").exists(), "the previous cover is replaced, whatever its format");
+    let files = files_in(&folder);
+    assert_eq!(files.iter().filter(|f| f.ends_with(".webp")).count(), 3, "{files:?}");
+}
+
+#[test]
+fn a_png_or_a_webp_goes_inside_the_file_as_it_is() {
+    let Some(ffmpeg) = real_ffmpeg() else {
+        eprintln!("ffmpeg missing: skipping test");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    for (codec, muxer, ext) in [("aac", "ipod", "m4a"), ("libmp3lame", "mp3", "mp3"), ("libopus", "ogg", "opus")] {
+        for picture in [PNG, WEBP] {
+            let path = dir.path().join(format!("{}.{ext}", picture_ext(picture).unwrap()));
+            tone(&ffmpeg, &path, codec, muxer);
+            // An m4a has no code for a webp: refused, the file left as it
+            // was, and the picture then goes beside it.
+            if ext == "m4a" && picture == WEBP {
+                let before = std::fs::read(&path).unwrap();
+                embed_cover(&path, picture).unwrap_err();
+                assert_eq!(std::fs::read(&path).unwrap(), before);
+                continue;
+            }
+            embed_cover(&path, picture).unwrap();
+            assert_eq!(front_cover(&path).map(|(_, bytes)| bytes).as_deref(), Some(picture), "{}", path.display());
+        }
+    }
+}
 
 /// A guard that lets every address through, so the tests can reach their
 /// own server on 127.0.0.1 (a literal: no resolver is called). The resolver
@@ -237,27 +304,27 @@ fn trusting() -> Guard {
 #[tokio::test]
 async fn a_jpeg_is_fetched() {
     let url = serve("Content-Type: image/jpeg\r\n", JPEG.to_vec(), false).await;
-    assert_eq!(fetch_jpg(&url, Duration::from_secs(2), Duration::from_secs(5), &trusting()).await, Some(JPEG.to_vec()));
+    assert_eq!(fetch_picture(&url, Duration::from_secs(2), Duration::from_secs(5), &trusting()).await, Some(JPEG.to_vec()));
 }
 
 #[tokio::test]
 async fn something_that_is_not_a_jpeg_is_refused() {
     let url = serve("", b"<html>not an image</html>".to_vec(), false).await;
-    assert_eq!(fetch_jpg(&url, Duration::from_secs(2), Duration::from_secs(5), &trusting()).await, None);
+    assert_eq!(fetch_picture(&url, Duration::from_secs(2), Duration::from_secs(5), &trusting()).await, None);
 }
 
 #[tokio::test]
 async fn a_server_that_does_not_answer_is_given_up_on() {
     let url = serve("", JPEG.to_vec(), true).await;
     let started = Instant::now();
-    assert_eq!(fetch_jpg(&url, Duration::from_millis(200), Duration::from_millis(300), &trusting()).await, None);
+    assert_eq!(fetch_picture(&url, Duration::from_millis(200), Duration::from_millis(300), &trusting()).await, None);
     assert!(started.elapsed() < Duration::from_secs(3));
 }
 
 #[tokio::test]
 async fn a_picture_that_declares_itself_huge_is_refused() {
     let url = serve("Content-Length: 99999999\r\n", JPEG.to_vec(), false).await;
-    assert_eq!(fetch_jpg(&url, Duration::from_secs(2), Duration::from_secs(5), &trusting()).await, None);
+    assert_eq!(fetch_picture(&url, Duration::from_secs(2), Duration::from_secs(5), &trusting()).await, None);
 }
 
 #[tokio::test]
@@ -266,16 +333,16 @@ async fn a_picture_over_the_cap_is_refused_even_when_it_does_not_say_how_big_it_
     let mut body = JPEG.to_vec();
     body.resize(5 * 1024 * 1024 + 1, 7);
     let url = serve("", body, false).await;
-    assert_eq!(fetch_jpg(&url, Duration::from_secs(2), Duration::from_secs(10), &trusting()).await, None);
+    assert_eq!(fetch_picture(&url, Duration::from_secs(2), Duration::from_secs(10), &trusting()).await, None);
     let mut body = JPEG.to_vec();
     body.resize(5 * 1024 * 1024, 7);
     let url = serve("", body.clone(), false).await;
-    assert_eq!(fetch_jpg(&url, Duration::from_secs(2), Duration::from_secs(10), &trusting()).await, Some(body), "exactly the cap is fine");
+    assert_eq!(fetch_picture(&url, Duration::from_secs(2), Duration::from_secs(10), &trusting()).await, Some(body), "exactly the cap is fine");
 }
 
 #[tokio::test]
 async fn an_address_nobody_listens_on_is_none() {
-    assert_eq!(fetch_jpg("http://127.0.0.1:9/x.jpg", Duration::from_millis(300), Duration::from_millis(500), &trusting()).await, None);
+    assert_eq!(fetch_picture("http://127.0.0.1:9/x.jpg", Duration::from_millis(300), Duration::from_millis(500), &trusting()).await, None);
 }
 
 #[tokio::test]
@@ -1616,7 +1683,7 @@ async fn redirecting() -> u16 {
 }
 
 async fn fetch_with(url: &str, guard: &Guard) -> Option<Vec<u8>> {
-    fetch_jpg(url, Duration::from_secs(2), Duration::from_secs(5), guard).await
+    fetch_picture(url, Duration::from_secs(2), Duration::from_secs(5), guard).await
 }
 
 #[tokio::test]

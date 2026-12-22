@@ -86,8 +86,10 @@ const SUBDIRECTORIES: [&str; 4] = ["artwork", "scans", "covers", "art"];
 const EXCLUDED: [&str; 8] =
     ["back", "verso", "inlay", "cd", "disc", "disque", "booklet", "matrix"];
 
-/// The extensions of a track's own picture, in this order.
-const TRACK_EXTENSIONS: [&str; 3] = ["jpg", "jpeg", "png"];
+/// The extensions of a track's own picture, in this order. webp included:
+/// it is what YouTube answers for a video's thumbnail, and what web-streaming
+/// then writes beside the track.
+const TRACK_EXTENSIONS: [&str; 4] = ["jpg", "jpeg", "png", "webp"];
 
 /// Searches for the cover of the played file. `None` = nothing certain, we stay silent.
 pub fn search(file: &Path) -> Option<CoverRef> {
@@ -111,8 +113,8 @@ fn path(p: PathBuf) -> CoverRef {
     CoverRef::Path { path: p.to_string_lossy().into_owned() }
 }
 
-/// The picture named after the track (`<stem>.jpg`, `.jpeg`, `.png`, in that
-/// order), whatever the case of its name, as the rest of this module.
+/// The picture named after the track (`<stem>.jpg`, `.jpeg`, `.png`, `.webp`, in
+/// that order), whatever the case of its name, as the rest of this module.
 fn own_picture(file: &Path) -> Option<PathBuf> {
     let directory = file.parent()?;
     let stem = file.file_stem()?.to_string_lossy().into_owned();
@@ -275,9 +277,11 @@ mod tests {
         assert_eq!(found_for(&dir, "Song.mp3").as_deref(), Some("SONG.JPEG"));
         let dir = tree(&["Song.mp3", "Song.png", "Song.jpeg", "song.jpg"]);
         assert_eq!(found_for(&dir, "Song.mp3").as_deref(), Some("song.jpg"));
-        // webp is not a track's own picture (only jpg, jpeg, png are).
+        // A webp too, last: what web-streaming writes for a YouTube video.
         let dir = tree(&["Song.mp3", "Song.webp", "x.mp3"]);
-        assert_eq!(found_for(&dir, "Song.mp3"), None);
+        assert_eq!(found_for(&dir, "Song.mp3").as_deref(), Some("Song.webp"));
+        let dir = tree(&["Song.mp3", "Song.webp", "Song.png"]);
+        assert_eq!(found_for(&dir, "Song.mp3").as_deref(), Some("Song.png"));
     }
 
     #[test]

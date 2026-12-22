@@ -8,7 +8,7 @@ use std::net::TcpListener;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ritornello_plugin_web_streaming::download::fetch_jpg;
+use ritornello_plugin_web_streaming::download::fetch_picture;
 use ritornello_plugin_web_streaming::netguard::{self, Guard, Lookup};
 
 #[tokio::test]
@@ -29,7 +29,7 @@ async fn the_cover_client_ignores_a_proxy_from_the_environment() {
     // proxy the fetch fails at once and nothing reaches the network.
     let nothing: Lookup = Arc::new(|name| Box::pin(async move { Err(std::io::Error::other(format!("{name}: unknown"))) }));
     let guard = Guard { url_ok: Arc::new(netguard::url_ok), lookup: nothing };
-    let got = fetch_jpg("https://covers.example/a.jpg", Duration::from_secs(2), Duration::from_secs(3), &guard).await;
+    let got = fetch_picture("https://covers.example/a.jpg", Duration::from_secs(2), Duration::from_secs(3), &guard).await;
     assert_eq!(got, None);
     assert_eq!(proxy.accept().map(|_| ()).unwrap_err().kind(), ErrorKind::WouldBlock, "the client went through the proxy");
 }
