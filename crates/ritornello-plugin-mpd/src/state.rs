@@ -218,6 +218,47 @@ pub struct Snapshot {
     /// process**, long after playback stopped, for bytes that no command could
     /// serve any more. See the guard on site.
     pub cover: Option<HeldCover>,
+    /// How long what is playing has been listened to (see [`Listening`]).
+    pub listening: Listening,
+}
+
+/// The time spent on what is playing, counted here because the core only
+/// tells a position it knows, which on most streams is none.
+///
+/// MPD always gives a stream an `elapsed`, the time since it started. Without
+/// one, M.A.L.P. counts up from 0 by itself and falls back to 0 at each of
+/// its 30-second resynchronisations. Started again by a stop, or by another
+/// source or preset; frozen by a pause; **not** by a new title, which is the
+/// same stream going on.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Listening {
+    /// What was counted before `since`.
+    counted: std::time::Duration,
+    /// Since when it runs; `None` while paused or stopped.
+    since: Option<tokio::time::Instant>,
+}
+
+impl Listening {
+    pub fn elapsed_s(&self) -> u32 {
+        let running = self.since.map_or(std::time::Duration::ZERO, |t| t.elapsed());
+        u32::try_from((self.counted + running).as_secs()).unwrap_or(u32::MAX)
+    }
+
+    fn follow(&mut self, playback: Playback, same_content: bool) {
+        if !same_content || playback == Playback::Stopped {
+            *self = Self::default();
+        }
+        match playback {
+            Playback::Playing => {
+                self.since.get_or_insert_with(tokio::time::Instant::now);
+            }
+            Playback::Paused | Playback::Stopped => {
+                if let Some(t) = self.since.take() {
+                    self.counted += t.elapsed();
+                }
+            }
+        }
+    }
 }
 
 impl Snapshot {
@@ -466,6 +507,8 @@ impl SharedState {
             // it: the optimism is only a bridge between the emitted command
             // and its confirmation, and letting it outlive a frame would make
             // `status` lie indefinitely had the core refused the toggle.
+            let same_content = state.source == before.source && state.preset == before.preset;
+            inst.listening.follow(state.playback, same_content);
             inst.optimistic_playback = state.playback;
             inst.state = state;
 
@@ -616,6 +659,16 @@ impl SharedState {
             }
             inst.cover = Some(cover);
             inst.versions[Subsystem::Player as usize] += 1;
+            let track = &inst.state.track;
+            let shown = inst.cover.as_ref().is_some_and(|c| Some(c.href.as_str()) == track.cover_href.as_deref());
+            if track.album.is_none() && shown {
+                // The current song just gained the `Album` that stands in for
+                // its missing one (`commands::currentsong`): its tags changed,
+                // so the queue did, as in `apply_state`. Without this M.A.L.P.
+                // never re-reads the song, and never asks for the picture.
+                inst.versions[Subsystem::Playlist as usize] += 1;
+                inst.queue_version += 1;
+            }
         }
         tracing::trace!("mpd cover moved subsystem Player");
         self.wakeup.notify_waiters();
@@ -1952,5 +2005,57 @@ mod tests {
         // returns. No synchronisation is therefore needed here.
         e.apply_cover(test_cover(HREF, 4096)).await;
         assert_eq!(waiting.await.unwrap().moved, vec![Subsystem::Player]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_listening_time_runs_freezes_and_starts_again() {
+        let e = SharedState::default();
+        let frame = |playback, preset, title: &str| PlayerState {
+            source: "radio".into(),
+            preset: Some(preset),
+            playback,
+            track: ritornello_proto::Track { title: Some(title.into()), ..Default::default() },
+            ..Default::default()
+        };
+        let wait = |s| tokio::time::advance(std::time::Duration::from_secs(s));
+        e.apply_state(frame(Playback::Playing, 1, "A")).await;
+        wait(40).await;
+        assert_eq!(e.read().await.listening.elapsed_s(), 40);
+        // The next song of the same stream: it goes on.
+        e.apply_state(frame(Playback::Playing, 1, "B")).await;
+        wait(5).await;
+        assert_eq!(e.read().await.listening.elapsed_s(), 45);
+        e.apply_state(frame(Playback::Paused, 1, "B")).await;
+        wait(100).await;
+        assert_eq!(e.read().await.listening.elapsed_s(), 45, "frozen");
+        e.apply_state(frame(Playback::Playing, 1, "B")).await;
+        wait(5).await;
+        assert_eq!(e.read().await.listening.elapsed_s(), 50);
+        // Another station, then a stop: from zero.
+        e.apply_state(frame(Playback::Playing, 2, "C")).await;
+        wait(3).await;
+        assert_eq!(e.read().await.listening.elapsed_s(), 3);
+        e.apply_state(frame(Playback::Stopped, 2, "C")).await;
+        e.apply_state(frame(Playback::Playing, 2, "C")).await;
+        assert_eq!(e.read().await.listening.elapsed_s(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_cover_moves_the_queue_only_when_it_gives_the_song_its_album() {
+        for (album, moves) in [(None, true), (Some("Kind of Blue".to_string()), false)] {
+            let e = SharedState::default();
+            let track = ritornello_proto::Track {
+                title: Some("So What".into()),
+                album,
+                cover_href: Some("/api/cover/a".into()),
+                ..Default::default()
+            };
+            e.apply_state(PlayerState { preset: Some(1), track, ..Default::default() }).await;
+            let before = e.read().await;
+            e.apply_cover(Cover { href: "/api/cover/a".into(), mime: "image/png".into(), bytes: vec![1] }).await;
+            let after = e.read().await;
+            assert_eq!(after.queue_version != before.queue_version, moves);
+            assert_eq!(after.versions[Subsystem::Playlist as usize] != before.versions[Subsystem::Playlist as usize], moves);
+        }
     }
 }

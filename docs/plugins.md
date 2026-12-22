@@ -2290,6 +2290,12 @@ three seconds with nobody having moved anything. The price is that a seek under
 five seconds does not wake sleepers; they read it at their next `status`, where
 `elapsed` is always right.
 
+**On a stream whose position nobody knows, `elapsed` is how long it has been
+listened to**, as MPD does: from the start of that preset, across its titles,
+frozen by a pause. Without it M.A.L.P. counts by itself and starts again from 0
+every thirty seconds. `status` then gives no `duration`, even when a plugin
+announced the song's: the two do not count the same thing.
+
 **A cover that is announced is waited for, not refused.** The core sends the
 state first and the bytes second, so at every track change there is a window —
 the time to read a `folder.jpg` off a share — where the frame already names the
@@ -2473,6 +2479,12 @@ subsystem is refused, because a client left silent for ever diagnoses far
 worse than one that got an `ACK`.
 
 ### Album art
+
+**The title stands in for a missing `Album`** in `currentsong`, once the picture
+is held. M.A.L.P. asks for a picture only for a song that has an album, and
+again only when the album changes, so a radio's songs never showed one. The
+`Album` appearing together with the picture is what makes it ask. Every MPD
+client sees that album; the web UI does not.
 
 `albumart` and `readpicture` answer **exactly the same bytes**, and that is
 not a shortcut. For MPD they are two different origins — a file *beside* the
