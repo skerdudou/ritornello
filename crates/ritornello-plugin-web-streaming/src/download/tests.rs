@@ -558,6 +558,36 @@ async fn the_cover_is_the_probes_jpg_written_as_cover_jpg_in_the_playlist_folder
     assert!(!files_in(&s.resolved.dir.join("Popular Music Videos")).iter().any(|f| f.contains(".tmp.")));
 }
 
+/// The regression: a YouTube Mix has no picture of its own, and its folder
+/// got no `cover.jpg`.
+#[tokio::test]
+async fn a_playlist_without_a_picture_takes_its_first_video_s() {
+    let probe = crate::ytdlp::parse_probe(&std::fs::read_to_string(fixture_path("playlist-mix.json")).unwrap()).unwrap();
+    assert_eq!(probe.thumbnail_jpg, None, "a capture where the list names none");
+    let s = setup(&fixture_path("playlist-mix.json"), "", Some(JPEG.to_vec()));
+    let entry = Entry { url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=RDdQw4w9WgXcQ".into(), ..playlist_entry() };
+    let choices = Choices { name: Some("Mix".into()), ..choosing(Format::Original, CoverMode::Folder) };
+    let (end, _) = run_choosing(&s, &entry, &choices, &Cancel::new()).await;
+    assert_eq!(end, PresetEnd::Finished);
+    assert_eq!(*s.calls.lock().unwrap(), [probe.entries[0].thumbnail_jpg.clone().unwrap()]);
+    assert_eq!(std::fs::read(s.resolved.dir.join("Mix/cover.jpg")).unwrap(), JPEG);
+}
+
+#[tokio::test]
+async fn a_playlist_s_picture_that_does_not_answer_leaves_its_place_to_the_first_video_s() {
+    let probe = crate::ytdlp::parse_probe(&std::fs::read_to_string(fixture_path("playlist.json")).unwrap()).unwrap();
+    let (own, first) = (probe.thumbnail_jpg.unwrap(), probe.entries[0].thumbnail_jpg.clone().unwrap());
+    assert_ne!(own, first, "two addresses, or this test says nothing");
+    let mut s = setup(&fixture_path("playlist.json"), "", None);
+    let answers = first.clone();
+    s.ctx.limits.fetch_cover = Arc::new(move |url| {
+        let bytes = (url == answers).then(|| JPEG.to_vec());
+        Box::pin(async move { bytes })
+    });
+    run_choosing(&s, &playlist_entry(), &choosing(Format::Original, CoverMode::Folder), &Cancel::new()).await;
+    assert_eq!(std::fs::read(s.resolved.dir.join("Popular Music Videos/cover.jpg")).unwrap(), JPEG);
+}
+
 #[tokio::test]
 async fn a_playlist_cover_replaces_the_previous_one() {
     let s = setup(&fixture_path("playlist.json"), "", Some(JPEG.to_vec()));

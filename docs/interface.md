@@ -907,13 +907,13 @@ mode. Otherwise the mode decides:
   it once the player is stopped. The next listening starts at the level it
   left, never at zero.
 - **End of track** — the device keeps playing until the playing track ends,
-  **5 minutes at most**, then fades as above. Which source will be playing is
-  not known when the timer starts, so the choice is made at the deadline: a
-  stream with no title at that moment has no track to finish and fades at
-  once. What counts as the end of a track: mpv moving to the next entry or
-  chapter of finite content (files, CD); the end of the content itself
-  (nothing left to play goes straight to standby; another pass starting
-  fades); a new ICY title, different from the previous one; a changed title
+  then goes to standby **at once, with no fade**: the fade would be heard over
+  the next track. It waits **5 minutes at most**, after which the track is cut
+  short by a fade as above. Which source will be playing is not known when the
+  timer starts, so the choice is made at the deadline: a stream with no title
+  at that moment has no track to finish and fades at once. What counts as the end of a track: mpv moving to the next entry or
+  chapter of finite content (files, CD); the end of the content itself,
+  whether or not another pass would start; a new ICY title, different from the previous one; a changed title
   from the file's tags or from a `metadata` plugin. A track the user skips to
   on the CD is not the end being waited for: the wait goes on to the next
   natural change, or the cap. The cap reached while nothing plays any more

@@ -925,7 +925,17 @@ pub fn read_media_file(path: &str) -> Option<MediaFile> {
                 .or_else(|| t.get_string(lofty::tag::ItemKey::Year))
                 .and_then(ritornello_proto::valid_year)
         }),
-        links: Vec::new(),
+        // The address a web-streaming download keeps of its video, under the
+        // key it writes it with (`download.rs`, `write_tags`: `purl` in an
+        // m4a, `WFED` in an mp3). A file is a third party like another: only
+        // an address `Link::validated` accepts becomes a link.
+        links: first(&tags, |t| {
+            let url = t.get(lofty::tag::ItemKey::PodcastUrl)?.value();
+            let url = url.text().or_else(|| url.locator())?.to_string();
+            ritornello_proto::Link::Youtube { url }.validated()
+        })
+        .into_iter()
+        .collect(),
         origin: Some(crate::metadata::ORIGIN_TAGS.to_string()),
         cover_href: None,
         cover_origin: None,
@@ -2183,6 +2193,39 @@ pub(crate) mod tests {
         assert_eq!(tags.origin.as_deref(), Some(crate::metadata::ORIGIN_TAGS));
         assert_eq!(cover, None, "no picture in this file");
         assert_eq!(lyrics, None, "no words in this file");
+    }
+
+    /// The regression: a video downloaded by web-streaming kept its address
+    /// in its tags, and nothing read it back once `files` played it.
+    #[test]
+    fn the_address_a_download_kept_becomes_a_link_and_only_a_known_one() {
+        use lofty::file::{AudioFile, TaggedFileExt};
+        let dir = tempfile::tempdir().unwrap();
+        for (codec, ext) in [("libmp3lame", "mp3"), ("aac", "m4a")] {
+            for (address, linked) in [
+                ("https://www.youtube.com/watch?v=ByHqCGlI26E", true),
+                ("https://youtube.com.evil.example/watch?v=ByHqCGlI26E", false),
+            ] {
+                let f = dir.path().join(format!("t.{ext}"));
+                let made = std::process::Command::new("ffmpeg")
+                    .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=duration=1", "-metadata", "title=Alpha"])
+                    .args(["-c:a", codec])
+                    .arg(&f)
+                    .status();
+                if !made.is_ok_and(|s| s.success()) {
+                    eprintln!("ffmpeg missing: skipping test");
+                    return;
+                }
+                // Exactly as web-streaming's `write_tags` writes it.
+                let mut file = lofty::read_from_path(&f).unwrap();
+                let tag = file.primary_tag_mut().unwrap();
+                assert!(tag.insert_text(lofty::tag::ItemKey::PodcastUrl, address.into()), "{ext} has a slot for it");
+                file.save_to_path(&f, lofty::config::WriteOptions::default()).unwrap();
+                let tags = read_media_file(f.to_str().unwrap()).unwrap().tags.unwrap();
+                let want = linked.then(|| ritornello_proto::Link::Youtube { url: address.into() });
+                assert_eq!(tags.links, Vec::from_iter(want), "{ext}");
+            }
+        }
     }
 
     #[test]

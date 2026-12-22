@@ -880,6 +880,15 @@ impl Metadata {
                 m.provenance.fields.insert("duration".into(), plugin.clone());
             }
         }
+        // The file's own link, last: `text_block` drops the tags as soon as a
+        // plugin overrides them, but the address a download kept is attached
+        // to the track like any other link.
+        if m.links.is_empty()
+            && let Some(tags) = self.tags.as_ref().filter(|t| !t.links.is_empty())
+        {
+            m.links = tags.links.clone();
+            m.provenance.fields.insert("links".into(), ORIGIN_TAGS.into());
+        }
         // Those who searched without finding anything, in declaration order:
         // the same order as the arbitration, hence the same as the one read
         // everywhere else.
@@ -1791,6 +1800,31 @@ mod tests {
         m.set_icy("Miles Davis - So What".into());
         assert!(!m.set_identity(Some(json!({"url": "one"}))));
         assert_eq!(m.state().title.as_deref(), Some("Miles Davis - So What"));
+    }
+
+    /// The address a download kept in its file is the track's, whoever
+    /// describes that track: a plugin overriding the text without a link of
+    /// its own must not take it away — and one that has a link wins.
+    #[test]
+    fn the_file_s_link_survives_a_plugin_that_brings_none() {
+        let own = ritornello_proto::Link::Youtube { url: "https://www.youtube.com/watch?v=a".into() };
+        let other = ritornello_proto::Link::Deezer { url: "https://www.deezer.com/track/1".into() };
+        let mut meta = Metadata::new(vec!["p".into()]);
+        let id = json!({"path": "/m/a.m4a"});
+        meta.set_identity(Some(id.clone()));
+        meta.set_tags(Track { title: Some("A".into()), links: vec![own.clone()], ..Default::default() });
+        let answer = |links: Vec<ritornello_proto::Link>| Enrichment {
+            identity: id.clone(),
+            title: Some("B".into()),
+            links,
+            ..Default::default()
+        };
+        assert!(meta.add("p", answer(vec![])));
+        let state = meta.state();
+        assert_eq!((state.title.as_deref(), &state.links), (Some("B"), &vec![own]));
+        assert_eq!(state.provenance.fields.get("links").map(String::as_str), Some(ORIGIN_TAGS));
+        assert!(meta.add("p", answer(vec![other.clone()])));
+        assert_eq!(meta.state().links, vec![other]);
     }
 
     #[test]

@@ -6,9 +6,11 @@
 //! to `state.json` on every change (`persisted_sleep`), and `restore_sleep`
 //! puts it back after that restart only. At the deadline the device goes to
 //! standby exactly as the Power key puts it there (`enter_standby`); `Fade`
-//! first ramps mpv's volume down to zero; `EndOfTrack` first waits for the
-//! playing track to end (`sleep_on_boundary`), five minutes at most, then
-//! fades.
+//! first ramps mpv's volume down to zero; `EndOfTrack` waits for the playing
+//! track to end (`sleep_on_boundary`), then goes to standby at once: a fade
+//! there would play ten seconds of the *next* track. Only when no end comes —
+//! five minutes at most, or a stream that never names its tracks — does it
+//! fade, in the middle of what plays.
 //!
 //! **The volume is never left low.** The fade steps write to mpv directly
 //! (`Player::set_volume`), never through `Core::set_volume`, which would
@@ -49,6 +51,11 @@ enum Phase {
     /// `EndOfTrack` past its deadline: waiting for a track boundary
     /// (`sleep_on_boundary`), at most until `cap`. The volume is untouched.
     WaitingEndOfTrack { cap: tokio::time::Instant, ends_at_unix_s: u64 },
+    /// The track waited for has ended: standby, at once. A phase and not the
+    /// standby itself because the handlers that see a stream's titles are
+    /// synchronous; its deadline is already past, so `main` wakes the core
+    /// for it on its next turn. Displays still read `WaitingEndOfTrack`.
+    TrackEnded { at: tokio::time::Instant, ends_at_unix_s: u64 },
     /// Ramping mpv's volume from `from` down to zero, one step every
     /// `FADE_STEP`. `step` is the number of steps already applied.
     ///
@@ -83,7 +90,7 @@ impl SleepTimer {
     fn restore_volume(&self) -> Option<u8> {
         match self.phase {
             Phase::Fading { restore_volume, .. } => Some(restore_volume),
-            Phase::Armed { .. } | Phase::WaitingEndOfTrack { .. } => None,
+            Phase::Armed { .. } | Phase::WaitingEndOfTrack { .. } | Phase::TrackEnded { .. } => None,
         }
     }
 }
@@ -106,6 +113,7 @@ impl<P: Player> Core<P> {
         self.sleep.map(|t| match t.phase {
             Phase::Armed { deadline, .. } => deadline.into_std(),
             Phase::WaitingEndOfTrack { cap, .. } => cap.into_std(),
+            Phase::TrackEnded { at, .. } => at.into_std(),
             Phase::Fading { next_step, .. } => next_step.into_std(),
         })
     }
@@ -152,6 +160,7 @@ impl<P: Player> Core<P> {
                     self.sleep_into_standby().await;
                 }
             }
+            Phase::TrackEnded { .. } => self.sleep_into_standby().await,
             Phase::Fading { next_step, step, from, restore_volume, ends_at_unix_s } if now >= next_step => {
                 let step = step + 1;
                 // Straight to mpv: see the module's doc.
@@ -204,18 +213,17 @@ impl<P: Player> Core<P> {
     }
 
     /// A track ended (or a stream announced its next title): a timer waiting
-    /// for it starts its fade. Nothing otherwise, so every boundary calls it
-    /// unconditionally.
+    /// for it is due, standby following without a fade (`TrackEnded`).
+    /// Nothing otherwise, so every boundary calls it unconditionally.
     ///
-    /// Synchronous, unlike most of this file: starting a fade touches
-    /// nothing but the timer (its first step is `on_sleep_deadline`'s), and
-    /// the metadata handlers that see a stream's titles are synchronous.
+    /// Synchronous, unlike most of this file: the metadata handlers that see
+    /// a stream's titles are.
     pub(super) fn sleep_on_boundary(&mut self) {
-        if let Some(timer) = self.sleep
-            && self.waiting_end_of_track()
-        {
-            self.start_fade(timer.mode);
-            self.publish_state();
+        if let Some(SleepTimer { mode, phase: Phase::WaitingEndOfTrack { ends_at_unix_s, .. } }) = self.sleep {
+            self.sleep = Some(SleepTimer {
+                mode,
+                phase: Phase::TrackEnded { at: tokio::time::Instant::now(), ends_at_unix_s },
+            });
         }
     }
 
@@ -297,7 +305,7 @@ impl<P: Player> Core<P> {
                 self.persist();
             }
             // Past the deadline: "+15 min" counts from now.
-            Phase::Fading { .. } | Phase::WaitingEndOfTrack { .. } => {
+            Phase::Fading { .. } | Phase::WaitingEndOfTrack { .. } | Phase::TrackEnded { .. } => {
                 self.arm_sleep_timer(minutes.min(longest), timer.mode).await
             }
         }
@@ -347,7 +355,7 @@ impl<P: Player> Core<P> {
     /// extinction. A source switch while waiting keeps waiting, on the new
     /// source, under the same cap.
     pub(super) fn ends_sleep_wind_down(&self, cmd: &Command) -> bool {
-        matches!(self.sleep, Some(SleepTimer { phase: Phase::Fading { .. } | Phase::WaitingEndOfTrack { .. }, .. }))
+        matches!(self.sleep, Some(SleepTimer { phase, .. }) if !matches!(phase, Phase::Armed { .. }))
             && matches!(cmd, Command::PlayPause | Command::Stop)
     }
 
@@ -361,7 +369,9 @@ impl<P: Player> Core<P> {
         self.sleep.map(|t| {
             let ends_at_unix_s = match t.phase {
                 Phase::Armed { ends_at_unix_s, .. } => ends_at_unix_s,
-                Phase::WaitingEndOfTrack { .. } | Phase::Fading { .. } => crate::update::now_unix_s(),
+                Phase::WaitingEndOfTrack { .. } | Phase::TrackEnded { .. } | Phase::Fading { .. } => {
+                    crate::update::now_unix_s()
+                }
             };
             crate::state::PersistedSleep { ends_at_unix_s, mode: t.mode }
         })
@@ -387,7 +397,9 @@ impl<P: Player> Core<P> {
         self.sleep.map(|t| {
             let (phase, ends_at_unix_s) = match t.phase {
                 Phase::Armed { ends_at_unix_s, .. } => (SleepPhase::Armed, ends_at_unix_s),
-                Phase::WaitingEndOfTrack { ends_at_unix_s, .. } => (SleepPhase::WaitingEndOfTrack, ends_at_unix_s),
+                Phase::WaitingEndOfTrack { ends_at_unix_s, .. } | Phase::TrackEnded { ends_at_unix_s, .. } => {
+                    (SleepPhase::WaitingEndOfTrack, ends_at_unix_s)
+                }
                 Phase::Fading { ends_at_unix_s, .. } => (SleepPhase::Fading, ends_at_unix_s),
             };
             SleepTimerState { ends_at_unix_s, mode: t.mode, phase }
@@ -832,6 +844,17 @@ mod tests {
         assert_eq!(phase(core), Some(SleepPhase::WaitingEndOfTrack));
     }
 
+    /// The awaited end came: standby on `main`'s very next wake-up, with no
+    /// step of a fade over the next track.
+    async fn ended_without_a_fade(core: &mut Core<FakePlayer>) {
+        assert!(core.sleep_deadline().is_some_and(|d| d <= tokio::time::Instant::now().into_std()), "due at once");
+        let before = volumes(&core.player.calls).len();
+        after(core, Duration::ZERO).await;
+        assert!(core.standby);
+        assert_eq!(core.sleep_timer_state(), None);
+        assert_eq!(volumes(&core.player.calls).len(), before, "no step of a fade");
+    }
+
     /// The radio announcing its titles through its tags (an Ogg stream).
     fn tags_titled(title: &str, album: &str) -> Event {
         let track = ritornello_proto::Track { title: Some(title.into()), album: Some(album.into()), ..Default::default() };
@@ -839,7 +862,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn end_of_track_waits_for_track_change_then_fades() {
+    async fn end_of_track_waits_for_track_change_then_enters_standby_without_a_fade() {
         let (mut core, calls, _sc, mut rx, _d) = playing_at(40).await;
         on_the_disc(&mut core).await;
         calls.lock().unwrap().clear();
@@ -851,14 +874,9 @@ mod tests {
         assert!(st.ends_at_unix_s.abs_diff(wall + 300) <= 2, "the cap: {st:?} vs {wall}");
         assert!(volumes(&calls).is_empty(), "the volume is untouched while waiting");
         core.handle_event(Event::TrackChanged(2)).await;
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
-        assert_eq!(rx.borrow_and_update().sleep_timer.map(|s| s.phase), Some(SleepPhase::Fading), "published");
-        fade_steps(&mut core, FADE_STEPS).await;
-        assert!(core.standby);
-        let v = volumes(&calls);
-        let (restore, ramp) = v.split_last().unwrap();
-        assert_eq!(ramp.len(), usize::from(FADE_STEPS), "{v:?}");
-        assert_eq!(*restore, 40);
+        ended_without_a_fade(&mut core).await;
+        let state = rx.borrow_and_update().clone();
+        assert!(state.standby && state.sleep_timer.is_none(), "published");
     }
 
     #[tokio::test(start_paused = true)]
@@ -867,7 +885,7 @@ mod tests {
         icy(&mut core, "Song A").await;
         waiting(&mut core).await;
         icy(&mut core, "Song B").await;
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+        ended_without_a_fade(&mut core).await;
     }
 
     /// A timer of zero minutes ("end of track" with less than a minute of the
@@ -899,7 +917,7 @@ mod tests {
         after(&mut core, Duration::ZERO).await;
         assert_eq!(phase(&core), Some(SleepPhase::WaitingEndOfTrack));
         core.handle_event(Event::TrackChanged(2)).await;
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+        ended_without_a_fade(&mut core).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -968,16 +986,15 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn end_of_content_with_another_pass_while_waiting_fades() {
+    async fn end_of_content_with_another_pass_while_waiting_enters_standby() {
         let (mut core, _calls, _sc, _rx, _d) = playing_at(40).await;
         // The radio fake answers an ending with another (finite) pass.
         core.expecting_stream = false;
         core.handle_event(Event::PlaybackActive).await;
         waiting(&mut core).await;
         core.handle_event(Event::PlaybackIdle).await;
-        assert!(core.playback, "the next pass plays");
-        assert!(!core.standby);
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+        assert!(core.standby, "the next pass is not listened to");
+        assert_eq!(core.sleep_timer_state(), None);
     }
 
     #[tokio::test(start_paused = true)]
@@ -990,7 +1007,7 @@ mod tests {
         core.handle_event(tags_titled("Song A", "Two")).await;
         assert_eq!(phase(&core), Some(SleepPhase::WaitingEndOfTrack));
         core.handle_event(tags_titled("Song B", "Two")).await;
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+        ended_without_a_fade(&mut core).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -1006,7 +1023,7 @@ mod tests {
         core.handle_enrichment("p", enrichment(id.clone(), "Other artist", "Song A"));
         assert_eq!(phase(&core), Some(SleepPhase::WaitingEndOfTrack));
         core.handle_enrichment("p", enrichment(id, "Artist", "Song B"));
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+        ended_without_a_fade(&mut core).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -1022,7 +1039,7 @@ mod tests {
         waiting(&mut core).await;
         icy(&mut core, "Song B - Artist").await;
         assert_eq!(core.metadata.title().as_deref(), Some("Song A"), "the screen did not move");
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+        ended_without_a_fade(&mut core).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -1044,7 +1061,7 @@ mod tests {
         core.handle_event(Event::TrackChanged(1)).await;
         assert_eq!(phase(&core), Some(SleepPhase::WaitingEndOfTrack));
         core.handle_event(Event::TrackChanged(2)).await;
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+        ended_without_a_fade(&mut core).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -1063,7 +1080,7 @@ mod tests {
         assert_eq!(phase(&core), Some(SleepPhase::WaitingEndOfTrack), "the resumed track plays to its end");
         // Its end is a boundary.
         core.handle_event(Event::TrackChanged(5)).await;
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+        ended_without_a_fade(&mut core).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -1129,7 +1146,7 @@ mod tests {
         icy(&mut core, "Song A").await;
         assert_eq!(phase(&core), Some(SleepPhase::WaitingEndOfTrack), "ICY");
         icy(&mut core, "Song B").await;
-        assert_eq!(phase(&core), Some(SleepPhase::Fading));
+        ended_without_a_fade(&mut core).await;
     }
 
     #[tokio::test(start_paused = true)]

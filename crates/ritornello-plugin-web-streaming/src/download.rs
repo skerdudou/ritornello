@@ -59,7 +59,8 @@
 //! **The cover is fetched here**, from the `jpg` the probe named, with
 //! timeouts, through the network guard (`netguard.rs`: never the local
 //! network, every redirect judged again). A playlist's is written as
-//! `cover.jpg` in its folder, replacing the previous one. Each track's — a
+//! `cover.jpg` in its folder, replacing the previous one; a playlist without
+//! a picture of its own takes its first video's. Each track's — a
 //! single video's, or each video's of a playlist — is its own thumbnail,
 //! never the folder's: written into the file with `lofty` (m4a, mp3, opus,
 //! ogg) or, as the operator chose or when the container takes none (webm),
@@ -1080,13 +1081,33 @@ async fn subfolder(resolved: &Resolved, name: String, deadline: Duration) -> Res
     dir.ok_or(TargetError::Escapes)
 }
 
+/// The pictures a playlist's `cover.jpg` may come from, best first: the
+/// playlist's own, then that of its first downloadable video. YouTube gives
+/// a Mix (`list=RD…`) no picture of its own (measured with yt-dlp
+/// 2026.12.12, `tests/fixtures/playlist-mix.json`), and neither does the
+/// cached list a failed probe falls back to: the folder then had no
+/// `cover.jpg` at all. An ordinary playlist's own picture already is its
+/// first video's.
+fn folder_covers(probe: &Probe) -> Vec<&str> {
+    let first = probe.entries.iter().filter(|v| v.available && v.play_url().is_some()).find_map(|v| v.thumbnail_jpg.as_deref());
+    let mut urls: Vec<&str> = probe.thumbnail_jpg.as_deref().into_iter().chain(first).collect();
+    urls.dedup();
+    urls
+}
+
 /// A playlist's cover: `cover.jpg` in its own folder, replacing the previous
-/// one (the folder is the playlist's).
-async fn place_cover(ctx: &Ctx, dir: &Path, url: Option<&str>) {
-    let Some(url) = url else { return };
+/// one (the folder is the playlist's), from the first of `urls` that answers.
+async fn place_cover(ctx: &Ctx, dir: &Path, urls: &[&str]) {
     let path = dir.join("cover.jpg");
-    let Some(bytes) = (ctx.limits.fetch_cover)(url.to_string()).await else {
-        tracing::info!("no cover fetched for {}", dir.display());
+    let mut found = None;
+    for url in urls {
+        found = (ctx.limits.fetch_cover)(url.to_string()).await;
+        if found.is_some() {
+            break;
+        }
+    }
+    let Some(bytes) = found else {
+        tracing::warn!("no cover for {}: {} address(es) tried, none gave a picture", dir.display(), urls.len());
         return;
     };
     let written = blocking(ctx.limits.fs, move || write_atomically(&path, &bytes).map_err(std::io::Error::other)).await;
@@ -1274,7 +1295,7 @@ pub async fn download_preset(
         resolved.dir.clone()
     };
     if playlist {
-        place_cover(ctx, &dir, probe.thumbnail_jpg.as_deref()).await;
+        place_cover(ctx, &dir, &folder_covers(&probe)).await;
     }
     // Each track's cover is its own thumbnail, never the folder's
     // `cover.jpg`: every other track of the folder would then show it. A
