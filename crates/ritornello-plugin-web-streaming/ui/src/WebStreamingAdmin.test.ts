@@ -964,6 +964,34 @@ describe('WebStreamingAdmin', () => {
     expect(s.gets()).toBe(settled)
   })
 
+  it('stops saying a read failed once one succeeds, while work runs', async () => {
+    // Seen on a phone during a download: its screen goes off, the read in
+    // progress is cut, and "Failed to fetch" stayed under a healthy download.
+    vi.useFakeTimers()
+    const { w, s } = await mountAdmin({ probe: { running: true, results: [] }, targets: ['nas'] })
+    s.spy.mockImplementationOnce(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(w.find('[data-read-error]').text()).toBe('Error: Failed to fetch')
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(w.find('[data-read-error]').exists()).toBe(false)
+  })
+
+  it('comes back by itself after a first load that failed', async () => {
+    vi.useFakeTimers()
+    const s = server({ entries: [video(1)], targets: ['nas'] })
+    s.spy.mockImplementationOnce(async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    const w = mountPage()
+    await flushPromises()
+    expect(w.find('[data-add-links]').attributes('disabled')).toBeDefined()
+    await vi.advanceTimersByTimeAsync(5100)
+    expect(w.find('[data-read-error]').exists()).toBe(false)
+    expect(w.find('[data-add-links]').attributes('disabled')).toBeUndefined()
+  })
+
   // ---- the shares are not known for good ------------------------------------
 
   it('asks the plugin to look at its shares on mount, and again when the dialog opens', async () => {

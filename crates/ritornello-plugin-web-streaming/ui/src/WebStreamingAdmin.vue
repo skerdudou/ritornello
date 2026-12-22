@@ -23,6 +23,8 @@ function url(path: string): string {
 
 /** How often the page reads again while something runs. */
 const PROBE_PERIOD_MS = 1000
+/** How long after a failed read the page tries again, when nothing runs. */
+const READ_RETRY_MS = 5_000
 /** Reads after an action whose effect lands a moment later (a setting written by a task). */
 const GRACE_READS = 3
 /**
@@ -43,9 +45,9 @@ const message = ref('')
 const dialogOpen = ref(false)
 
 /**
- * Set when the first load failed, and never lifted (only a reload of the page
- * recovers). After a failed GET the table shown is empty while the server's is
- * not: better an inert page than one that acts on what it failed to read.
+ * Set when the first load failed, until a read succeeds. After a failed GET
+ * the table shown is empty while the server's is not: better an inert page
+ * than one that acts on what it failed to read.
  */
 const loadFailed = ref(false)
 const loaded = ref(false)
@@ -79,10 +81,20 @@ function scheduleProbe(): void {
   timer = setTimeout(() => void reload(), PROBE_PERIOD_MS)
 }
 
+/**
+ * The last read's failure, apart from `message` (what the last action
+ * answered) because it ends by itself: a phone that sleeps, or loses the wifi
+ * for a second, cuts the read in progress ("Failed to fetch"), and that used
+ * to stay on screen under a download that went on perfectly well.
+ */
+const readError = ref('')
+
 async function reload(): Promise<void> {
   try {
     const d = await api.get<Data>(url('api/data'))
     data.value = d
+    readError.value = ''
+    loadFailed.value = false
     // A preset that went (removed here, or from another page) is no longer ticked.
     const urls = new Set(d.entries.map((e) => e.url))
     if ([...selected.value].some((u) => !urls.has(u))) {
@@ -92,14 +104,15 @@ async function reload(): Promise<void> {
   } catch (e) {
     // A later failed read does not make the page inert: the data it holds is
     // still true. The first one does (see `loadFailed`).
-    message.value = t.value('load_error', { cause: (e as Error).message })
+    readError.value = t.value('load_error', { cause: (e as Error).message })
     if (!loaded.value) {
       loadFailed.value = true
       data.value = emptyData()
     }
-    // While work runs, a failed read is no reason to stop reading: the
-    // plugin may be restarting, and what runs is still running.
-    scheduleProbe()
+    // A failed read is no reason to stop reading: what runs is still
+    // running, and what is shown must stop saying "error" once it is over.
+    stopProbe()
+    timer = setTimeout(() => void reload(), workInProgress(data.value) ? PROBE_PERIOD_MS : READ_RETRY_MS)
   } finally {
     loaded.value = true
   }
@@ -318,6 +331,7 @@ async function recheck(): Promise<void> {
             @download="openDialog"
           />
           <p v-if="message" class="text-sm text-muted-foreground" role="status" data-message>{{ message }}</p>
+          <p v-if="readError" class="text-sm text-muted-foreground" role="status" data-read-error>{{ readError }}</p>
         </CardContent>
       </Card>
 
