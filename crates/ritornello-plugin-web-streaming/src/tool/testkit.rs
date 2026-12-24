@@ -33,7 +33,7 @@ fn generate_typed(key_type: KeyType, seed: u64, uid: &str) -> SignedSecretKey {
         .primary_user_id(uid.into())
         .build()
         .unwrap();
-    params.generate(rand::rngs::StdRng::seed_from_u64(seed)).unwrap()
+    params.generate(&mut rand::rngs::StdRng::seed_from_u64(seed)).unwrap()
 }
 
 /// The key the tests' releases are signed with.
@@ -70,14 +70,14 @@ pub fn subkey_signer() -> &'static SignedSecretKey {
             .subkeys(vec![sub(true), sub(false)])
             .build()
             .unwrap();
-        params.generate(rand::rngs::StdRng::seed_from_u64(5)).unwrap()
+        params.generate(&mut rand::rngs::StdRng::seed_from_u64(5)).unwrap()
     })
 }
 
 /// A detached signature of `data` by the `n`th subkey of `key`.
 pub fn sign_by_subkey(key: &SignedSecretKey, n: usize, data: &[u8]) -> Vec<u8> {
     let sig = DetachedSignature::sign_binary_data(
-        rand::rngs::StdRng::seed_from_u64(3),
+        &mut rand::rngs::StdRng::seed_from_u64(3),
         &key.secret_subkeys[n].key,
         &Password::empty(),
         HashAlgorithm::Sha512,
@@ -94,7 +94,7 @@ pub fn public(key: &SignedSecretKey) -> SignedPublicKey {
 /// A binary detached signature of `data`, as yt-dlp publishes them.
 pub fn sign_with(key: &SignedSecretKey, hash: HashAlgorithm, data: &[u8]) -> Vec<u8> {
     let sig = DetachedSignature::sign_binary_data(
-        rand::rngs::StdRng::seed_from_u64(3),
+        &mut rand::rngs::StdRng::seed_from_u64(3),
         &key.primary_key,
         &Password::empty(),
         hash,
