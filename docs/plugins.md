@@ -3105,8 +3105,8 @@ a folder of a share, in the format chosen in the dialog:
   format is read from the bytes, never from the address: YouTube answers a
   webp or a png to addresses ending in `.jpg`. Such a picture is kept as it
   is, never re-encoded, and `cover.jpg` or `<name>.jpg` above then ends in
-  `.png` or `.webp`; a webp does not go inside an m4a, which has no code for
-  it, and lands beside the file. When the largest one is missing (an album's 1200-pixel
+  `.png` or `.webp`. One exception: a webp to put **inside an m4a**, which has
+  no code for that format, goes in as a jpeg. When the largest one is missing (an album's 1200-pixel
   one answers 404), the next sizes are tried, then the first video's.
 - **Jobs.** One at a time, one video at a time so one failure never stops a
   playlist; progress read from `--newline --progress-template`; cancellable;

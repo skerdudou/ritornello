@@ -300,6 +300,84 @@ fn embedding_a_cover_keeps_the_tags_already_written() {
     }
 }
 
+/// A real webp of one colour, `side` pixels square.
+fn real_webp(side: u32) -> Vec<u8> {
+    let picture = image::RgbImage::from_pixel(side, side, image::Rgb([200, 30, 30]));
+    let mut webp = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut webp).encode(&picture, side, side, image::ExtendedColorType::Rgb8).unwrap();
+    assert_eq!(picture_ext(&webp), Some("webp"));
+    webp
+}
+
+/// What YouTube gives a playlist's track, asked "inside the file" in m4a: it
+/// used to land beside it. The mp3 takes the webp itself.
+#[test]
+fn a_webp_goes_inside_an_m4a_as_a_jpeg_of_the_same_picture() {
+    let Some(ffmpeg) = real_ffmpeg() else {
+        eprintln!("ffmpeg missing: skipping test");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let webp = real_webp(64);
+    let m4a = dir.path().join("t.m4a");
+    tone(&ffmpeg, &m4a, "aac", "ipod");
+    embed_cover(&m4a, &webp).unwrap();
+    let inside = front_cover(&m4a).unwrap().1;
+    assert_eq!(picture_ext(&inside), Some("jpg"));
+    let seen = image::load_from_memory(&inside).unwrap().to_rgb8();
+    assert_eq!(seen.dimensions(), (64, 64));
+    let image::Rgb(p) = *seen.get_pixel(32, 32);
+    assert!(p.iter().zip([200u8, 30, 30]).all(|(a, b)| a.abs_diff(b) < 6), "{p:?}");
+    let mp3 = dir.path().join("t.mp3");
+    tone(&ffmpeg, &mp3, "libmp3lame", "mp3");
+    embed_cover(&mp3, &webp).unwrap();
+    assert_eq!(front_cover(&mp3).unwrap().1, webp);
+}
+
+/// A webp's container around `chunks`.
+fn riff(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+    let mut body = b"WEBP".to_vec();
+    for (name, data) in chunks {
+        body.extend_from_slice(*name);
+        body.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        body.extend_from_slice(data);
+        if data.len() % 2 == 1 {
+            body.push(0);
+        }
+    }
+    [b"RIFF".as_slice(), &(body.len() as u32).to_le_bytes(), &body].concat()
+}
+
+/// A small file can declare a picture that would fill the device's memory,
+/// and the decoder believes the bitstream before it compares it with the
+/// canvas: every size is judged on the headers, before any decoding.
+#[test]
+fn a_webp_that_declares_too_much_is_refused_before_it_is_decoded() {
+    let vp8 = |w: u16, h: u16| [&[0, 0, 0, 0x9D, 0x01, 0x2A][..], &w.to_le_bytes(), &h.to_le_bytes(), &[0; 4]].concat();
+    let vp8l = |w: u32, h: u32| [&[0x2F][..], &((w - 1) | (h - 1) << 14).to_le_bytes(), &[0; 4]].concat();
+    let vp8x = |w: u32, h: u32| [&[0; 4][..], &(w - 1).to_le_bytes()[..3], &(h - 1).to_le_bytes()[..3]].concat();
+    for (what, webp, fits) in [
+        ("a lossy one", riff(&[(b"VP8 ", &vp8(1280, 720))]), true),
+        ("a lossless one", riff(&[(b"VP8L", &vp8l(4000, 4000))]), true),
+        ("an extended one", riff(&[(b"VP8X", &vp8x(544, 544)), (b"ICCP", &[1, 2, 3]), (b"VP8 ", &vp8(544, 544))]), true),
+        ("too large, lossy", riff(&[(b"VP8 ", &vp8(16383, 16383))]), false),
+        ("too large, lossless", riff(&[(b"VP8L", &vp8l(4001, 4000))]), false),
+        ("too large, its canvas", riff(&[(b"VP8X", &vp8x(16384, 16384)), (b"VP8 ", &vp8(1, 1))]), false),
+        ("a tiny canvas around a huge picture", riff(&[(b"VP8X", &vp8x(1, 1)), (b"VP8 ", &vp8(16383, 16383))]), false),
+        ("the same after an odd chunk", riff(&[(b"VP8X", &vp8x(1, 1)), (b"ICCP", &[1]), (b"VP8L", &vp8l(16383, 16383))]), false),
+        ("an animation", riff(&[(b"VP8X", &vp8x(1, 1)), (b"ANIM", &[0; 6]), (b"ANMF", &[0; 16])]), false),
+        ("no picture", riff(&[(b"ICCP", &[1, 2])]), false),
+        ("a header cut short", riff(&[(b"VP8 ", &[0, 0, 0])]), false),
+        ("not a webp", JPEG.to_vec(), false),
+    ] {
+        assert_eq!(webp_small_enough(&webp), fits, "{what}");
+        if !fits {
+            assert!(webp_to_jpeg(&webp).is_err(), "{what}");
+        }
+    }
+    assert!(webp_small_enough(&real_webp(64)));
+}
+
 #[test]
 fn a_png_or_a_webp_goes_inside_the_file_as_it_is() {
     let Some(ffmpeg) = real_ffmpeg() else {
@@ -311,8 +389,9 @@ fn a_png_or_a_webp_goes_inside_the_file_as_it_is() {
         for picture in [PNG, WEBP] {
             let path = dir.path().join(format!("{}.{ext}", picture_ext(picture).unwrap()));
             tone(&ffmpeg, &path, codec, muxer);
-            // An m4a has no code for a webp: refused, the file left as it
-            // was, and the picture then goes beside it.
+            // This webp is only a header, which cannot be turned into a jpeg
+            // for an m4a: refused, the file left as it was, and the picture
+            // then goes beside it.
             if ext == "m4a" && picture == WEBP {
                 let before = std::fs::read(&path).unwrap();
                 embed_cover(&path, picture).unwrap_err();
