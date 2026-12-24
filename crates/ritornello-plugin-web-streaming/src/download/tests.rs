@@ -300,6 +300,49 @@ fn embedding_a_cover_keeps_the_tags_already_written() {
     }
 }
 
+/// A real webp of one colour, `side` pixels square.
+fn real_webp(side: u32) -> Vec<u8> {
+    let picture = image::RgbImage::from_pixel(side, side, image::Rgb([200, 30, 30]));
+    let mut webp = Vec::new();
+    image::codecs::webp::WebPEncoder::new_lossless(&mut webp).encode(&picture, side, side, image::ExtendedColorType::Rgb8).unwrap();
+    assert_eq!(picture_ext(&webp), Some("webp"));
+    webp
+}
+
+/// What YouTube gives a playlist's track, asked "inside the file" in m4a: it
+/// used to land beside it. The mp3 takes the webp itself.
+#[test]
+fn a_webp_goes_inside_an_m4a_as_a_jpeg_of_the_same_picture() {
+    let Some(ffmpeg) = real_ffmpeg() else {
+        eprintln!("ffmpeg missing: skipping test");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let webp = real_webp(64);
+    let m4a = dir.path().join("t.m4a");
+    tone(&ffmpeg, &m4a, "aac", "ipod");
+    embed_cover(&m4a, &webp).unwrap();
+    let inside = front_cover(&m4a).unwrap().1;
+    assert_eq!(picture_ext(&inside), Some("jpg"));
+    let seen = image::load_from_memory(&inside).unwrap().to_rgb8();
+    assert_eq!(seen.dimensions(), (64, 64));
+    let image::Rgb(p) = *seen.get_pixel(32, 32);
+    assert!(p.iter().zip([200u8, 30, 30]).all(|(a, b)| a.abs_diff(b) < 6), "{p:?}");
+    let mp3 = dir.path().join("t.mp3");
+    tone(&ffmpeg, &mp3, "libmp3lame", "mp3");
+    embed_cover(&mp3, &webp).unwrap();
+    assert_eq!(front_cover(&mp3).unwrap().1, webp);
+}
+
+#[test]
+fn a_webp_too_large_to_decode_is_refused() {
+    // Small as a file, 75 MB once decoded.
+    let huge = real_webp(5000);
+    assert!(huge.len() < COVER_MAX_BYTES, "{}", huge.len());
+    assert!(webp_to_jpeg(&huge).is_err());
+    assert!(webp_to_jpeg(b"RIFF\x04\0\0\0WEBPVP8 ").is_err());
+}
+
 #[test]
 fn a_png_or_a_webp_goes_inside_the_file_as_it_is() {
     let Some(ffmpeg) = real_ffmpeg() else {
@@ -311,8 +354,9 @@ fn a_png_or_a_webp_goes_inside_the_file_as_it_is() {
         for picture in [PNG, WEBP] {
             let path = dir.path().join(format!("{}.{ext}", picture_ext(picture).unwrap()));
             tone(&ffmpeg, &path, codec, muxer);
-            // An m4a has no code for a webp: refused, the file left as it
-            // was, and the picture then goes beside it.
+            // This webp is only a header, which cannot be turned into a jpeg
+            // for an m4a: refused, the file left as it was, and the picture
+            // then goes beside it.
             if ext == "m4a" && picture == WEBP {
                 let before = std::fs::read(&path).unwrap();
                 embed_cover(&path, picture).unwrap_err();

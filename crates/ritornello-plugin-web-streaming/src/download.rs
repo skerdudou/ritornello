@@ -644,8 +644,33 @@ pub async fn fetch_picture(url: &str, connect: Duration, total: Duration, guard:
 /// YouTube's original usually is, is not one of them.
 pub const EMBEDDABLE: [&str; 4] = ["m4a", "mp3", "opus", "ogg"];
 
+/// The quality of the jpeg made from a webp: the loss does not show on a
+/// thumbnail, and the file stays the size of the original's.
+const JPEG_QUALITY: u8 = 92;
+/// What decoding a cover may allocate. The bytes are remote data, already
+/// capped ([`COVER_MAX_BYTES`]), but a small file can declare a huge picture:
+/// this is a 4000 by 4000 one, on a device with 1 GB.
+const DECODE_MAX_BYTES: u64 = 64 * 1024 * 1024;
+
+/// `webp` as a jpeg (the owner's decision: "inside the file" must hold for an
+/// m4a, and YouTube gives every playlist entry a webp).
+fn webp_to_jpeg(webp: &[u8]) -> Result<Vec<u8>, String> {
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(webp), image::ImageFormat::WebP);
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(DECODE_MAX_BYTES);
+    reader.limits(limits);
+    // `to_rgb8`: a jpeg has no alpha channel, and its encoder refuses one.
+    let picture = reader.decode().map_err(|e| format!("webp: {e}"))?.to_rgb8();
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, JPEG_QUALITY)
+        .encode_image(&picture)
+        .map_err(|e| format!("jpeg: {e}"))?;
+    Ok(jpeg)
+}
+
 /// Writes `picture` into the audio file at `path` as its front cover, in
-/// place, as it is: never re-encoded, whatever its format.
+/// place. As it is, never re-encoded, but for one case: a webp for an m4a,
+/// which has no code for that format, goes in as a jpeg ([`webp_to_jpeg`]).
 /// Refused before anything is read when the extension is not one of
 /// [`EMBEDDABLE`].
 pub fn embed_cover(path: &Path, picture: &[u8]) -> Result<(), String> {
@@ -666,6 +691,11 @@ pub fn embed_cover(path: &Path, picture: &[u8]) -> Result<(), String> {
         file.insert_tag(Tag::new(tag_type));
     }
     let tag = file.tag_mut(tag_type).ok_or("the tag could not be made")?;
+    let converted = match picture_ext(picture) {
+        Some("webp") if ext == "m4a" => Some(webp_to_jpeg(picture)?),
+        _ => None,
+    };
+    let picture = converted.as_deref().unwrap_or(picture);
     let mime = match picture_ext(picture) {
         Some("png") => MimeType::Png,
         Some("webp") => MimeType::Unknown("image/webp".into()),

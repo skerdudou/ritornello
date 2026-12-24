@@ -51,6 +51,9 @@ tar = "0.4"
 # Writes a single video's cover into its file (m4a, mp3, opus, ogg): the
 # same crate and version the files plugin and the core read covers with.
 lofty = "0.26.0"
+# Turns a webp cover into a jpeg for an m4a, which has no code for a webp. The
+# core's crate and version, without the png it has no use for here.
+image = { version = "0.25", default-features = false, features = ["jpeg", "webp"] }
 
 [dev-dependencies]
 tempfile = "3"
