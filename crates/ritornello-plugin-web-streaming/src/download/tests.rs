@@ -334,13 +334,48 @@ fn a_webp_goes_inside_an_m4a_as_a_jpeg_of_the_same_picture() {
     assert_eq!(front_cover(&mp3).unwrap().1, webp);
 }
 
+/// A webp's container around `chunks`.
+fn riff(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
+    let mut body = b"WEBP".to_vec();
+    for (name, data) in chunks {
+        body.extend_from_slice(*name);
+        body.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        body.extend_from_slice(data);
+        if data.len() % 2 == 1 {
+            body.push(0);
+        }
+    }
+    [b"RIFF".as_slice(), &(body.len() as u32).to_le_bytes(), &body].concat()
+}
+
+/// A small file can declare a picture that would fill the device's memory,
+/// and the decoder believes the bitstream before it compares it with the
+/// canvas: every size is judged on the headers, before any decoding.
 #[test]
-fn a_webp_too_large_to_decode_is_refused() {
-    // Small as a file, 75 MB once decoded.
-    let huge = real_webp(5000);
-    assert!(huge.len() < COVER_MAX_BYTES, "{}", huge.len());
-    assert!(webp_to_jpeg(&huge).is_err());
-    assert!(webp_to_jpeg(b"RIFF\x04\0\0\0WEBPVP8 ").is_err());
+fn a_webp_that_declares_too_much_is_refused_before_it_is_decoded() {
+    let vp8 = |w: u16, h: u16| [&[0, 0, 0, 0x9D, 0x01, 0x2A][..], &w.to_le_bytes(), &h.to_le_bytes(), &[0; 4]].concat();
+    let vp8l = |w: u32, h: u32| [&[0x2F][..], &((w - 1) | (h - 1) << 14).to_le_bytes(), &[0; 4]].concat();
+    let vp8x = |w: u32, h: u32| [&[0; 4][..], &(w - 1).to_le_bytes()[..3], &(h - 1).to_le_bytes()[..3]].concat();
+    for (what, webp, fits) in [
+        ("a lossy one", riff(&[(b"VP8 ", &vp8(1280, 720))]), true),
+        ("a lossless one", riff(&[(b"VP8L", &vp8l(4000, 4000))]), true),
+        ("an extended one", riff(&[(b"VP8X", &vp8x(544, 544)), (b"ICCP", &[1, 2, 3]), (b"VP8 ", &vp8(544, 544))]), true),
+        ("too large, lossy", riff(&[(b"VP8 ", &vp8(16383, 16383))]), false),
+        ("too large, lossless", riff(&[(b"VP8L", &vp8l(4001, 4000))]), false),
+        ("too large, its canvas", riff(&[(b"VP8X", &vp8x(16384, 16384)), (b"VP8 ", &vp8(1, 1))]), false),
+        ("a tiny canvas around a huge picture", riff(&[(b"VP8X", &vp8x(1, 1)), (b"VP8 ", &vp8(16383, 16383))]), false),
+        ("the same after an odd chunk", riff(&[(b"VP8X", &vp8x(1, 1)), (b"ICCP", &[1]), (b"VP8L", &vp8l(16383, 16383))]), false),
+        ("an animation", riff(&[(b"VP8X", &vp8x(1, 1)), (b"ANIM", &[0; 6]), (b"ANMF", &[0; 16])]), false),
+        ("no picture", riff(&[(b"ICCP", &[1, 2])]), false),
+        ("a header cut short", riff(&[(b"VP8 ", &[0, 0, 0])]), false),
+        ("not a webp", JPEG.to_vec(), false),
+    ] {
+        assert_eq!(webp_small_enough(&webp), fits, "{what}");
+        if !fits {
+            assert!(webp_to_jpeg(&webp).is_err(), "{what}");
+        }
+    }
+    assert!(webp_small_enough(&real_webp(64)));
 }
 
 #[test]
