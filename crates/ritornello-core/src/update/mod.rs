@@ -34,7 +34,7 @@ use crate::update::download::{
     client, digest_hex, enough_room, fetch_capped, fetch_text, DownloadError, COMPRESSED_MAX,
 };
 use crate::update::release::{
-    differs, download_name, fold, newest_catalogue_url, origin, parse_checksums, parse_releases,
+    differs, download_name, fold, newest_catalogue_url, newest_release_tag, origin, parse_checksums, parse_releases,
     releases_url, Channel, Offer, Origin, Published, Release, ReleasesError, ARCH,
     REPO,
 };
@@ -2326,7 +2326,7 @@ impl Worker {
         checked.contracts = fetch_contracts(client, contract_urls(&checked, &components)).await;
         checked.core_privileged = self.judge_core_privileged(client, &checked, &components).await;
         let live = self.live_speaks().await;
-        let core = checked.ours.iter().find(|p| p.offer == Offer::Core);
+        let newest = newest_release_tag(&checked.ours);
         // Read before the state lock is taken: a file read has no business
         // holding the lock every route reads through.
         let companions = installed_companions(&self.root);
@@ -2338,8 +2338,8 @@ impl Worker {
         judge_rows(&mut components, &checked, &live);
         state.major_update_waiting = core_breaks(&components);
         state.outcome = CheckOutcome::Ok;
-        state.release_version = core.map(|p| p.version.clone());
-        state.release_url = core.map(|p| release_page(&p.release_tag));
+        state.release_version = newest.map(|tag| tag.strip_prefix('v').unwrap_or(tag).to_string());
+        state.release_url = newest.map(release_page);
         state.catalogue_url = newest_catalogue_url(&checked.ours);
         state.last_check_unix_s = Some(now_unix_s());
         state.components = components;
@@ -7198,6 +7198,9 @@ mod tests {
         let checked = worker.settle_with_release(&client().unwrap(), radio_published("0.3.0"), Some(&installed), &[], answers).await;
         assert_eq!(checked.fresh.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), vec!["zed"]);
         let state = worker.state.read().await;
+        // The newest release is named although it ships no core.
+        assert_eq!(state.release_version.as_deref(), Some("0.3.0"));
+        assert_eq!(state.release_url.as_deref(), Some(release_page("v0.3.0").as_str()));
         let zed = state.components.iter().find(|c| c.name == "zed").expect("a fresh row");
         assert_eq!((zed.offered.as_deref(), zed.third_party_repo.as_deref()), (Some("1.0.0"), Some("z/zed")));
         let dup = state.components.iter().find(|c| c.name == "dup").expect("a contested row");

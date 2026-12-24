@@ -1119,15 +1119,20 @@ its section.
 
 ### Update card
 
-Backed by `GET /api/update`. It opens on the version of the core that runs,
-read from the core's own row, which the core fills from its own version even
-before any check: the number does not wait for GitHub. It is the System
-page's version line, same label key (`system_version`, "Core version") and
-same number, since both read the core's own version. Then one line: never checked, no release
-published yet, only prereleases published, up to date, or an update
-available (the installed and the
+Backed by `GET /api/update`. It opens on one line: never checked, no release
+published yet, only prereleases published, up to date **with the newest
+release, by its number**, or an update available (the installed and the
 offered version, in that order, so a reader notices if they were ever
 swapped).
+
+Under it, the version of the core that runs, read from the core's own row,
+which the core fills from its own version even before any check: the number
+does not wait for GitHub. It is the System page's version line, same label key
+(`system_version`, "Core version") and same number, since both read the core's
+own version. Every component keeps its own number, so a release that does not
+ship the core leaves that number behind: the line then says the release did
+not change it. `release_version` and `release_url` name the newest release
+read, never the one carrying the core, and the notes link opens that one.
 
 **"Only prereleases published" is a sentence of its own and not a shade of
 "no release published yet."** The two differ in the one way that matters to

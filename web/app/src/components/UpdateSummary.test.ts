@@ -15,6 +15,7 @@ const CATALOG = {
   update_out_of_step: '{count} composants à mettre à jour vers {version}',
   update_out_of_step_one: '{name} : {installed} → {offered}',
   update_aligned: 'À jour',
+  update_aligned_release: 'À jour : version {version}',
   update_no_release: "Aucune version publiée pour l'instant",
   update_only_prereleases:
     'Seules des préversions sont publiées ; cochez « Proposer les versions beta » ci-dessous pour qu\'elles vous soient proposées',
@@ -112,8 +113,11 @@ describe('UpdateSummary', () => {
   })
 
   it('says up to date when nothing is out of step', () => {
-    const w = mount(UpdateSummary, { props: { update: payload({ outOfStep: 0 }) } })
-    expect(w.find('[data-update-summary]').text()).toBe('À jour')
+    const w = mount(UpdateSummary, { props: { update: payload({ outOfStep: 0, release: '0.3.1-beta.2' }) } })
+    expect(w.find('[data-update-summary]').text()).toBe('À jour : version 0.3.1-beta.2')
+    // No release known: no number to invent.
+    const none = { ...payload({ outOfStep: 0 }), release_version: null }
+    expect(mount(UpdateSummary, { props: { update: none } }).find('[data-update-summary]').text()).toBe('À jour')
   })
 
   it('keeps the sentence of an outcome that counts nothing', () => {
