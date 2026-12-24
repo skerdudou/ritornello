@@ -291,6 +291,8 @@ export function faultText(t: T, fault: Fault): string {
       return t('fault_escapes')
     case 'unresponsive':
       return t('fault_unresponsive')
+    case 'share_full':
+      return t('fault_share_full')
     case 'io':
       return t('fault_io', { detail })
     case 'wrong_kind':

@@ -43,6 +43,7 @@ fault_not_writable = "diese Freigabe ist nicht beschreibbar"
 fault_not_mounted = "diese Freigabe ist nicht eingebunden"
 fault_escapes = "dieser Ordnername ist nicht erlaubt"
 fault_unresponsive = "die Freigabe hat nicht rechtzeitig geantwortet"
+fault_share_full = "die Freigabe ist voll, oder das Kontingent ihres Kontos auf dem NAS ist erreicht"
 fault_io = "die Freigabe hat geantwortet: {detail}"
 
 fault_failed_silent = "yt-dlp hat angehalten, ohne einen Grund zu nennen"

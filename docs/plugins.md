@@ -3118,7 +3118,15 @@ a folder of a share, in the format chosen in the dialog:
   the share's words, the rest of its playlist is skipped with that reason,
   the presets after it are not tried, and the job is **failed** with the
   share's message, rather than resolving every remaining video only to fail
-  its write. A share never blocks the plugin (every filesystem call on a
+  its write. **A full share stops the job the same way**: under 10 MiB free,
+  judged before each video and after each failure, the quota of the account the
+  share is mounted with included (a NAS reports it as the free space).
+  A video YouTube refuses for now ("Requested format is not available", "Sign
+  in to confirm you're not a bot": measured, the same video goes through a
+  minute later) is tried twice more, after 5 then 20 s. What a failed video
+  left (`.part`, `info.json`) is removed. A list started again does not
+  download a track already there in the converted format asked.
+  A share never blocks the plugin (every filesystem call on a
   share has a deadline).
   A job names each preset by its number **and its link**, and keeps its own
   copy of those entries: moving, renaming or removing a preset while the job

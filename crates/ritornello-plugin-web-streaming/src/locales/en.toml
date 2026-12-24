@@ -43,6 +43,7 @@ fault_not_writable = "this share is not writable"
 fault_not_mounted = "this share is not mounted"
 fault_escapes = "this folder name is not allowed"
 fault_unresponsive = "the share did not answer in time"
+fault_share_full = "the share is full, or the quota of its account on the NAS is reached"
 fault_io = "the share answered: {detail}"
 
 fault_failed_silent = "yt-dlp stopped without saying why"

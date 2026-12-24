@@ -47,6 +47,7 @@ fn fault(e: &TargetError) -> Fault {
         TargetError::NotMounted => ("not_mounted", None),
         TargetError::Escapes => ("escapes", None),
         TargetError::Unresponsive => ("unresponsive", None),
+        TargetError::Full => ("share_full", None),
         TargetError::Io(detail) => ("io", Some(detail.clone())),
     };
     Fault { code: code.into(), detail }
