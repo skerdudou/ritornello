@@ -86,6 +86,8 @@ const CATALOGUE = {
   update_no_release: 'Aucune version publiée',
   update_never_checked: 'Jamais vérifié',
   update_aligned: 'À jour',
+  update_aligned_release: 'À jour : version {version}',
+  update_core_unchanged: '(inchangé dans la {release})',
   update_unknown: 'Inconnu',
   update_rolled_back: 'Retour en arrière effectué',
   update_partial_failure_note: 'Seule la première cause est montrée',

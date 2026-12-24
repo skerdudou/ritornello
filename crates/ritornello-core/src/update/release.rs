@@ -560,6 +560,17 @@ pub fn newest_catalogue_url(published: &[Published]) -> Option<String> {
     published.iter().find_map(|p| p.catalogue_url.clone())
 }
 
+/// The tag of the newest release read: the one a device whose components are
+/// all aligned is up to date with, and the one its page names and links.
+///
+/// The first entry, for the reason `newest_catalogue_url` gives (`fold` goes
+/// newest-first). **Not** the release carrying the core: seen on the Pi, a
+/// `v0.3.1-beta.2` that shipped one plugin left the page saying "beta.1",
+/// the core's own number, and linking beta.1's notes.
+pub fn newest_release_tag(published: &[Published]) -> Option<&str> {
+    published.first().map(|p| p.release_tag.as_str())
+}
+
 /// Three dot-separated non-empty runs of digits, and nothing else.
 ///
 /// Hand-rolled rather than a regex, like `valid_name` on the privileged side:
@@ -1357,6 +1368,9 @@ mod tests {
             Some("https://x/v0.2.7/catalogue.json"),
             "the newest release's own catalogue, not the one that happens to carry the core"
         );
+        assert_eq!(core.release_tag, "v0.2.6");
+        assert_eq!(newest_release_tag(&published), Some("v0.2.7"));
+        assert_eq!(newest_release_tag(&[]), None);
     }
 
     /// An undated release sorts last and can therefore win a component only

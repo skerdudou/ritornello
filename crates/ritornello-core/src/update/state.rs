@@ -602,13 +602,16 @@ pub enum CheckOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct UpdateState {
     pub outcome: CheckOutcome,
+    /// The newest release read (`release::newest_release_tag`), without its
+    /// `v`, and its page. Not the core's offered version, which is in the
+    /// core's row: a release that ships one plugin leaves the core behind.
     pub release_version: Option<String>,
     pub release_url: Option<String>,
     /// The most current catalogue **available**, from the newest release
     /// that publishes one — independent of which component's archive that
     /// release happens to carry, and deliberately NOT tied to the release
-    /// `release_url` names (the one carrying the core's own archive, which
-    /// can be many releases old). A catalogue describes the whole set of
+    /// carrying the core's own archive, which can be many releases old. A
+    /// catalogue describes the whole set of
     /// components regardless of what its own release ships, so the newest
     /// one available is always at least as complete as an older one and
     /// often more so — see `release::newest_catalogue_url`'s own doc for why

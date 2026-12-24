@@ -70,7 +70,12 @@ const outcomeSentence = computed(() => {
 const summary = computed(() => {
   if (outcomeSentence.value) return outcomeSentence.value
   const rows = outOfStep.value
-  if (rows.length === 0) return t.value('update_aligned')
+  if (rows.length === 0) {
+    // The release and not a component's number: each keeps its own, and the
+    // core's stays behind when a release does not ship it.
+    const version = props.update.release_version
+    return version ? t.value('update_aligned_release', { version }) : t.value('update_aligned')
+  }
   if (rows.length === 1) {
     const only = rows[0]!
     return t.value('update_out_of_step_one', {
