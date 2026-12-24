@@ -1,4 +1,4 @@
-**Nothing to do** — replace the binaries. A device on 0.3.0 updates from the
+**Nothing to do** — replace the binaries. A device on 0.3.1-beta.1 updates from the
 page, with "Offer prereleases" ticked.
 <!-- Line 1 is checked by scripts/release-notes-guard.sh: it must open with
      "**Action required** — <what to do by hand>" when a systemd unit, a polkit
@@ -6,20 +6,14 @@ page, with "Offer prereleases" ticked.
      or when the bootstrap PROTOCOL_VERSION or a contract major moved (wire
      break: install the core and every plugin together). -->
 
-**Ritornello 0.3.1-beta.1 — YouTube covers, M.A.L.P., and a sleep timer that stops with the track.**
+**Ritornello 0.3.1-beta.2 — downloading a long YouTube list.**
 
-## What's new since 0.3.0
+## What's new since 0.3.1-beta.1
 
-- **Sleep timer** — "After the track" goes to standby as soon as the track ends, instead of fading out over the next one.
-- **Web streaming** — YouTube covers are back: the folder's, each track's, and the one shown while playing. YouTube now answers png or webp pictures; they are kept as they are, so a folder may hold `cover.png`. A webp cannot go inside an m4a: it is put beside the file.
-- A Mix, which has no picture of its own, takes its first video's.
-- An mp3 keeps its YouTube address when its cover is put inside.
-- "Failed to fetch" no longer stays on the page once the connection is back, and a failed yt-dlp download says why.
-- **Files** — a downloaded m4a or mp3 shows its YouTube link while it plays.
-- **MPD clients (M.A.L.P.)** — playing a playlist's track plays that track, not the source's last preset; the play button works after a stop.
-- Covers for songs without an album (the title stands in for it), and an elapsed time that no longer restarts every 30 s on a stream.
-
-Tracks already downloaded are not changed: download them again to get their cover.
+- **Full share** — a download stops at once and says the share is full, or that the quota of its NAS account is reached, instead of failing on every remaining track with yt-dlp's words.
+- **YouTube refusals** — a track refused for the moment ("Requested format is not available", "Sign in to confirm you're not a bot") is tried again, twice.
+- **Starting a list again** — tracks already there in the format asked (mp3 or m4a) are skipped: only the missing ones are downloaded.
+- Partial files of a failed track are removed.
 
 ## What this release carries
 
