@@ -1,4 +1,4 @@
-**Nothing to do** — replace the binaries. A device on 0.3.1-beta.1 updates from the
+**Nothing to do** — replace the binaries. A device on 0.3.1-beta.2 updates from the
 page, with "Offer prereleases" ticked.
 <!-- Line 1 is checked by scripts/release-notes-guard.sh: it must open with
      "**Action required** — <what to do by hand>" when a systemd unit, a polkit
@@ -6,14 +6,15 @@ page, with "Offer prereleases" ticked.
      or when the bootstrap PROTOCOL_VERSION or a contract major moved (wire
      break: install the core and every plugin together). -->
 
-**Ritornello 0.3.1-beta.2 — downloading a long YouTube list.**
+**Ritornello 0.3.1-beta.3 — clearer downloads, covers inside m4a files, and a clear version number.**
 
-## What's new since 0.3.1-beta.1
+## What's new since 0.3.1-beta.2
 
-- **Full share** — a download stops at once and says the share is full, or that the quota of its NAS account is reached, instead of failing on every remaining track with yt-dlp's words.
-- **YouTube refusals** — a track refused for the moment ("Requested format is not available", "Sign in to confirm you're not a bot") is tried again, twice.
-- **Starting a list again** — tracks already there in the format asked (mp3 or m4a) are skipped: only the missing ones are downloaded.
-- Partial files of a failed track are removed.
+- **Web streaming** — "Inside the file" now works for an m4a downloaded from a YouTube list: its cover goes in as a jpeg instead of being put beside the file.
+- A download says what it holds before it starts, and its overall progress while it runs; a long one is folded.
+- A click outside the download window no longer closes it and loses what was typed.
+- **Updates card** — it names the release the device is up to date with, then the core's own version, and says when the release did not change the core.
+- The release notes link opens the newest release's notes.
 
 ## What this release carries
 
