@@ -102,6 +102,7 @@ pub fn coded(message: &str) -> Coded {
         (TargetError::NotMounted, "not_mounted"),
         (TargetError::Escapes, "escapes"),
         (TargetError::Unresponsive, "unresponsive"),
+        (TargetError::Full, "share_full"),
     ] {
         if message == error.to_string() {
             return known(code);

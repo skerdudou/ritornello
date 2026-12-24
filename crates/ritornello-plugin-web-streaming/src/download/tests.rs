@@ -705,6 +705,69 @@ async fn a_cover_that_cannot_be_fetched_is_not_a_failure() {
     assert!(!s.resolved.dir.join("Popular Music Videos/cover.jpg").exists());
 }
 
+/// The owner's 80-track album on a share whose account had a quota: 68 rows
+/// said "Cannot write video metadata" or "Requested format is not available",
+/// and none that there was no room left.
+#[tokio::test]
+async fn a_full_share_stops_the_list_and_says_so() {
+    // Room for the first video only.
+    let mut s = setup(&fixture_path("playlist.json"), "", None);
+    let folder = s.resolved.dir.join("Popular Music Videos");
+    let seen = folder.clone();
+    s.ctx.limits.free = Arc::new(move |_| {
+        let one = std::fs::read_dir(&seen)?.count() > 0;
+        Ok(if one { FREE_MIN - 1 } else { FREE_MIN })
+    });
+    let (end, events) = run(&s, &playlist_entry(), &Cancel::new()).await;
+    let why = crate::reason::target_error(&TargetError::Full);
+    assert_eq!(crate::reason::coded(&why).code, "share_full");
+    assert_eq!(end, PresetEnd::ShareLost(why.clone()));
+    let results = ended(&events);
+    assert_eq!(results[0], (0, VideoState::Done));
+    assert_eq!(results[1], (1, VideoState::Failed(why.clone())));
+    assert!(results[2..].iter().all(|(_, st)| *st == VideoState::Skipped(why.clone())), "{results:?}");
+    assert_eq!(std::fs::read_to_string(&s.log).unwrap().lines().count(), 1, "nothing tried once full");
+
+    // Filled by the download itself, whatever yt-dlp's last words; and what
+    // it left is removed.
+    let hook = "d=$(dirname \"$(printf '%s' \"$out\" | sed 's/%%/%/g')\"); printf x > \"$d/Me at the zoo.m4a.part\"; printf x > \"$d/Me at the zoo.info.json\"; echo 'ERROR: Requested format is not available.' >&2; exit 1";
+    let mut s = setup(&fixture_path("video.json"), hook, None);
+    let calls = std::sync::atomic::AtomicUsize::new(0);
+    s.ctx.limits.free = Arc::new(move |_| Ok(if calls.fetch_add(1, Ordering::SeqCst) == 0 { FREE_MIN } else { 0 }));
+    let (end, _) = run(&s, &zoo(), &Cancel::new()).await;
+    assert_eq!(end, PresetEnd::ShareLost(why));
+    assert_eq!(std::fs::read_to_string(&s.log).unwrap().lines().count(), 1, "not tried again");
+    assert_eq!(files_in(&s.resolved.dir), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn a_video_refused_for_now_is_tried_again_and_another_failure_is_not() {
+    // Refused twice, then let through: the log counts the runs.
+    let refused = "n=$(wc -l < \"$LOG\"); if [ \"$n\" -lt 3 ]; then echo 'ERROR: [youtube] x: Requested format is not available. Use --list-formats' >&2; exit 1; fi";
+    let run_with = |hook: &str| {
+        let mut s = setup(&fixture_path("video.json"), "", None);
+        let hook = hook.replace("$LOG", &s.log.display().to_string());
+        let log = s.log.clone();
+        s.fake = Fake::new(&wrapper(&fixture_path("video.json"), &log, &hook));
+        s.ctx.ytdlp = s.fake.ytdlp.clone();
+        s.ctx.limits.retry = vec![Duration::ZERO; 2];
+        s
+    };
+    let s = run_with(refused);
+    let (_, events) = run(&s, &zoo(), &Cancel::new()).await;
+    assert_eq!(ended(&events), [(0, VideoState::Done)], "one row, one end");
+    assert_eq!(std::fs::read_to_string(&s.log).unwrap().lines().count(), 3);
+    // Always refused: three runs, then its own words.
+    let s = run_with(&refused.replace("-lt 3", "-lt 99"));
+    let (_, events) = run(&s, &zoo(), &Cancel::new()).await;
+    assert!(matches!(&ended(&events)[..], [(0, VideoState::Failed(m))] if m.contains("Requested format")), "{events:?}");
+    assert_eq!(std::fs::read_to_string(&s.log).unwrap().lines().count(), 3);
+    // Something else: once.
+    let s = run_with("echo 'ERROR: boom' >&2; exit 1");
+    run(&s, &zoo(), &Cancel::new()).await;
+    assert_eq!(std::fs::read_to_string(&s.log).unwrap().lines().count(), 1);
+}
+
 #[tokio::test]
 async fn unavailable_videos_are_skipped_and_not_numbered() {
     let s = setup(&fixture_path("playlist-with-unavailable.json"), "", None);
@@ -1069,13 +1132,15 @@ async fn m4a_from_the_site_is_kept_as_it_is_and_another_format_converted() {
 }
 
 #[tokio::test]
-async fn a_conversion_never_overwrites_a_file_of_its_name() {
+async fn a_track_already_there_in_the_format_asked_is_not_downloaded_again() {
+    // A list started again after a full share, or a refusal of the site.
     let w = with_ffmpeg("EXT=webm", "");
     std::fs::write(w.s.resolved.dir.join("Me at the zoo.mp3"), b"mine").unwrap();
     let (_, events) = run_choosing(&w.s, &zoo(), &choosing(Format::Mp3, CoverMode::Separate), &Cancel::new()).await;
-    assert_eq!(notes(&events), [Note::ConvertedNameTaken]);
+    assert_eq!(ended(&events), [(0, VideoState::Done)]);
+    assert_eq!(notes(&events), [Note::AlreadyPresent]);
     assert_eq!(std::fs::read(w.s.resolved.dir.join("Me at the zoo.mp3")).unwrap(), b"mine");
-    assert_eq!(std::fs::read(w.s.resolved.dir.join("Me at the zoo.webm")).unwrap(), b"audio", "the original kept");
+    assert_eq!(files_in(&w.s.resolved.dir), ["Me at the zoo.mp3"], "nothing beside it");
     assert!(!w.log.exists(), "ffmpeg was not even run");
 }
 

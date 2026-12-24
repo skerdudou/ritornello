@@ -45,8 +45,18 @@ const { t } = useCatalog()
  * same "label : value" shape, as the System page's own line — that one reads
  * `/api/system`, and both come from the core's `CARGO_PKG_VERSION`.
  */
-const coreVersion = computed(
-  () => props.update.components.find((c) => c.kind === 'core')?.installed ?? null,
+const core = computed(() => props.update.components.find((c) => c.kind === 'core'))
+const coreVersion = computed(() => core.value?.installed ?? null)
+/**
+ * The core is the one of the newest release and carries an older number: that
+ * release did not change it. Said in as many words, because the two numbers
+ * one above the other otherwise read as an update that did not take.
+ */
+const coreUnchanged = computed(
+  () =>
+    core.value?.availability === 'aligned' &&
+    !!props.update.release_version &&
+    props.update.release_version !== coreVersion.value,
 )
 
 const WEEKDAYS: Weekday[] = [
@@ -217,10 +227,12 @@ const zoneWarning = computed(() => {
   <Card data-update-card>
     <CardHeader><CardTitle>{{ t('update_title') }}</CardTitle></CardHeader>
     <CardContent class="space-y-2">
+      <!-- The release first, the core's own number under it. -->
+      <UpdateSummary :update="update" />
       <p v-if="coreVersion" data-update-core-version class="text-sm text-muted-foreground">
         {{ t('system_version') }} : {{ coreVersion }}
+        <template v-if="coreUnchanged">{{ t('update_core_unchanged', { release: update.release_version ?? '' }) }}</template>
       </p>
-      <UpdateSummary :update="update" />
 
       <p v-if="update.major_update_waiting" data-update-major-waiting class="text-sm">
         {{ t('update_major_waiting') }}

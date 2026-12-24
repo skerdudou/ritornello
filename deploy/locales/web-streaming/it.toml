@@ -43,6 +43,7 @@ fault_not_writable = "questa condivisione non è scrivibile"
 fault_not_mounted = "questa condivisione non è montata"
 fault_escapes = "questo nome di cartella non è consentito"
 fault_unresponsive = "la condivisione non ha risposto in tempo"
+fault_share_full = "la condivisione è piena, o la quota del suo account sul NAS è raggiunta"
 fault_io = "la condivisione ha risposto: {detail}"
 
 fault_failed_silent = "yt-dlp si è fermato senza dire perché"

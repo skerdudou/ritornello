@@ -90,7 +90,7 @@ use crate::entries::{Entry, ListCache, write_atomically};
 use crate::reason;
 use crate::link::parse_link;
 use crate::netguard::{self, Guard};
-use crate::targets::{Resolved, TargetError, blocking};
+use crate::targets::{Resolved, TargetError, blocking, free_bytes};
 use crate::ytdlp::{Kind, Probe, ToolError, Video, Ytdlp, kill_group, spawn_in_own_group};
 
 /// The longest a file name (without its number or extension) may be.
@@ -957,6 +957,8 @@ async fn place_track_cover(ctx: &Ctx, dir: &Path, stem: &str, ext: &str, mode: C
 /// (`tool/runtime.rs`); `None` when it has none.
 pub type FfmpegLookup = Arc<dyn Fn() -> Option<PathBuf> + Send + Sync>;
 
+pub type FreeLookup = Arc<dyn Fn(&Path) -> std::io::Result<u64> + Send + Sync>;
+
 #[derive(Clone)]
 pub struct Limits {
     pub probe: Duration,
@@ -969,6 +971,11 @@ pub struct Limits {
     pub embed: Duration,
     pub fetch_cover: CoverFetch,
     pub ffmpeg: FfmpegLookup,
+    /// How long before each new try of a video YouTube refused for now (see
+    /// [`refused_for_now`]).
+    pub retry: Vec<Duration>,
+    /// The bytes left where a folder is ([`free_bytes`]).
+    pub free: FreeLookup,
 }
 
 impl Default for Limits {
@@ -981,6 +988,8 @@ impl Default for Limits {
             convert: Duration::from_secs(60 * 60),
             embed: Duration::from_secs(120),
             ffmpeg: Arc::new(|| None),
+            retry: vec![Duration::from_secs(5), Duration::from_secs(20)],
+            free: Arc::new(free_bytes),
             fetch_cover: Arc::new(move |url| {
                 Box::pin(async move {
                     fetch_picture(&url, connect, total, &Guard::system()).await
@@ -1281,6 +1290,62 @@ async fn tag_track(ctx: &Ctx, dir: &Path, stem: &str, ext: &str) {
     }
 }
 
+/// Below this, a share is full: a track is a few megabytes, twice that while
+/// it is converted. Judged on the free space and not on an error's text: a
+/// write that failed reads "No space left on device" from ffmpeg, "Cannot
+/// write video metadata" from yt-dlp, or anything at all once the wrapper's
+/// second attempt has answered last.
+pub const FREE_MIN: u64 = 10 * 1024 * 1024;
+
+/// Whether `dir` has no room left. A size that cannot be read is not "full":
+/// the download itself will say.
+async fn share_full(ctx: &Ctx, dir: &Path) -> bool {
+    let (free, dir) = (ctx.limits.free.clone(), dir.to_path_buf());
+    matches!(blocking(ctx.limits.fs, move || free(&dir)).await, Ok(left) if left < FREE_MIN)
+}
+
+/// Whether yt-dlp's last line is one of the refusals YouTube gives a video at
+/// one moment and not at the next. Measured on the Pi on 2026-12-24: 3 runs
+/// out of 16 ended on the first of these (after "Sign in to confirm you're
+/// not a bot"), and the same video went through a minute later.
+fn refused_for_now(message: &str) -> bool {
+    ["Requested format is not available", "Sign in to confirm you", "This video is not available"].iter().any(|m| message.contains(m))
+}
+
+/// Removes what a failed download of `<stem>` left: yt-dlp's partial files
+/// and the `info.json`. The numbers of a list follow it, so nothing would
+/// ever take them up again.
+async fn clear_leftovers(ctx: &Ctx, dir: &Path, stem: &str) {
+    let (dir, prefix) = (dir.to_path_buf(), format!("{stem}."));
+    let cleared = blocking(ctx.limits.fs, move || {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(rest) = name.to_str().and_then(|n| n.strip_prefix(&prefix)) else { continue };
+            if rest == "info.json" || rest.ends_with(".part") || rest.contains(".part-Frag") || rest.ends_with(".ytdl") {
+                std::fs::remove_file(entry.path())?;
+            }
+        }
+        Ok(())
+    })
+    .await;
+    if let Err(e) = cleared {
+        tracing::warn!("leftovers of {stem} not removed: {e}");
+    }
+}
+
+/// Ends a job whose share no longer takes anything: `i` failed for `why`, the
+/// videos after it are skipped with the same reason.
+fn stop_at(planned: &[Planned], i: usize, why: String, sink: &mut (dyn FnMut(Event) + Send)) -> PresetEnd {
+    sink(Event::Ended(i, VideoState::Failed(why.clone())));
+    for (j, rest) in planned.iter().enumerate().skip(i + 1) {
+        if matches!(rest.action, Action::Download { .. }) {
+            sink(Event::Ended(j, VideoState::Skipped(why.clone())));
+        }
+    }
+    PresetEnd::ShareLost(why)
+}
+
 /// Downloads one preset (one video, or every available one of a playlist).
 /// Progress is reported through `sink`; a video that fails is an event, not an
 /// end.
@@ -1372,37 +1437,63 @@ pub async fn download_preset(
         }
         sink(Event::Started(i));
         let before = outputs(ctx, &dir, stem).await;
-        let args = download_args(&dir, stem, url, choices.format);
-        let mut on_line = |line: &str| {
-            if let Some((percent, id)) = parse_progress(line)
-                && id == p.id
-            {
-                sink(Event::Progress(i, percent));
-            }
-        };
-        let end = run_ytdlp(ctx.ytdlp.bin(), &args, cancel, ctx.limits.video, &mut on_line).await;
-        let state = match end {
-            RunEnd::Exited { success: true, .. } => VideoState::Done,
-            RunEnd::Exited { success: false, last_error } => VideoState::Failed(last_error.filter(|m| !m.trim().is_empty()).unwrap_or_else(|| reason::SILENT.into())),
-            RunEnd::TimedOut => VideoState::Failed(reason::TIMED_OUT.into()),
-            RunEnd::Spawn(m) => VideoState::Failed(m),
-            RunEnd::Cancelled => {
-                sink(Event::Ended(i, VideoState::Cancelled));
-                return PresetEnd::Cancelled;
-            }
-        };
-        if matches!(state, VideoState::Failed(_))
-            && let Err(e) = share().await
+        // A list started again after a failure: what is already there in the
+        // format asked is not downloaded a second time (it would be kept
+        // beside, its converted name being taken).
+        if let Some(wanted) = choices.format.wanted_ext()
+            && before.as_ref().is_some_and(|b| b.iter().any(|x| x.eq_ignore_ascii_case(wanted)))
         {
-            let why = reason::target_error(&e);
-            sink(Event::Ended(i, VideoState::Failed(why.clone())));
-            for (j, rest) in planned.iter().enumerate().skip(i + 1) {
-                if matches!(rest.action, Action::Download { .. }) {
-                    sink(Event::Ended(j, VideoState::Skipped(why.clone())));
+            sink(Event::Noted(i, Note::AlreadyPresent));
+            sink(Event::Ended(i, VideoState::Done));
+            continue;
+        }
+        if share_full(ctx, &dir).await {
+            return stop_at(&planned, i, reason::target_error(&TargetError::Full), sink);
+        }
+        let args = download_args(&dir, stem, url, choices.format);
+        let mut pauses = ctx.limits.retry.iter();
+        let state = loop {
+            let mut on_line = |line: &str| {
+                if let Some((percent, id)) = parse_progress(line)
+                    && id == p.id
+                {
+                    sink(Event::Progress(i, percent));
+                }
+            };
+            let message = match run_ytdlp(ctx.ytdlp.bin(), &args, cancel, ctx.limits.video, &mut on_line).await {
+                RunEnd::Exited { success: true, .. } => break VideoState::Done,
+                RunEnd::Exited { success: false, last_error } => {
+                    last_error.filter(|m| !m.trim().is_empty()).unwrap_or_else(|| reason::SILENT.into())
+                }
+                RunEnd::TimedOut => reason::TIMED_OUT.into(),
+                RunEnd::Spawn(m) => m,
+                RunEnd::Cancelled => {
+                    sink(Event::Ended(i, VideoState::Cancelled));
+                    return PresetEnd::Cancelled;
+                }
+            };
+            clear_leftovers(ctx, &dir, stem).await;
+            // The share first: a write it refused can end on any message.
+            if let Err(e) = share().await {
+                return stop_at(&planned, i, reason::target_error(&e), sink);
+            }
+            if share_full(ctx, &dir).await {
+                return stop_at(&planned, i, reason::target_error(&TargetError::Full), sink);
+            }
+            match pauses.next().filter(|_| refused_for_now(&message)) {
+                None => break VideoState::Failed(message),
+                Some(pause) => {
+                    tracing::info!("{stem}: refused for now ({message}), tried again in {pause:?}");
+                    tokio::select! {
+                        () = cancel.cancelled() => {
+                            sink(Event::Ended(i, VideoState::Cancelled));
+                            return PresetEnd::Cancelled;
+                        }
+                        () = tokio::time::sleep(*pause) => {}
+                    }
                 }
             }
-            return PresetEnd::ShareLost(why);
-        }
+        };
         if state == VideoState::Done
             && finish_video(ctx, &dir, stem, before, choices, track_cover(i), cancel, i, sink).await.is_err()
         {

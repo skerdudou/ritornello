@@ -15,7 +15,7 @@ describe('faultText', () => {
     // The codes of `admin/probe.rs` and `admin/explore.rs`.
     for (const code of [
       'not_a_url', 'foreign_host', 'no_media', 'live_stream', 'tool_missing', 'timeout', 'failed',
-      'unknown_root', 'not_writable', 'not_mounted', 'escapes', 'unresponsive', 'io', 'wrong_kind',
+      'unknown_root', 'not_writable', 'not_mounted', 'escapes', 'unresponsive', 'share_full', 'io', 'wrong_kind',
       'unavailable', 'invalid_id', 'timed_out', 'interrupted', 'job_lost', 'no_such_preset',
       'preset_no_playlist', 'preset_no_video', 'bad_entry', 'failed_silent', 'exited', 'local_network',
       'unreadable_output', 'no_ffmpeg', 'trim_playlist', 'trim_outside',

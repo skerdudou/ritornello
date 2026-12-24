@@ -25,6 +25,8 @@ const CATALOG = {
     'Only prereleases are published; tick “Offer beta versions” below to be offered them',
   update_never_checked: 'Never checked',
   update_aligned: 'Up to date',
+  update_aligned_release: 'Up to date with version {version}',
+  update_core_unchanged: '(not changed by {release})',
   system_version: 'Core version',
   update_unknown: 'Unknown',
   update_rolled_back: 'The update did not start and the previous version was put back',
@@ -240,6 +242,25 @@ describe('UpdateCard', () => {
     expect(w.get('[data-update-install]').attributes('disabled')).toBeDefined()
   })
 
+  // Seen on the Pi: 0.3.1-beta.2 shipped one plugin, and the card showed
+  // nothing but the core's 0.3.1-beta.1, as if the update had not taken.
+  it('names the release, and says the core did not change in it', () => {
+    const core = payload().components[0]!
+    const at = (installed: string) =>
+      mountCard(
+        payload({
+          release_version: '0.3.1-beta.2',
+          components: [{ ...core, installed, offered: installed, availability: 'aligned' }],
+        }),
+      )
+    const behind = at('0.3.1-beta.1')
+    expect(behind.get('[data-update-summary]').text()).toBe('Up to date with version 0.3.1-beta.2')
+    expect(behind.get('[data-update-core-version]').text().replace(/\s+/g, ' ')).toBe(
+      'Core version : 0.3.1-beta.1 (not changed by 0.3.1-beta.2)',
+    )
+    expect(at('0.3.1-beta.2').get('[data-update-core-version]').text()).toBe('Core version : 0.3.1-beta.2')
+  })
+
   it('offers no install when everything is aligned', () => {
     const w = mountCard(
       payload({
@@ -257,7 +278,7 @@ describe('UpdateCard', () => {
       }),
     )
     expect(w.get('[data-update-install]').attributes('disabled')).toBeDefined()
-    expect(w.get('[data-update-summary]').text()).toBe('Up to date')
+    expect(w.get('[data-update-summary]').text()).toBe('Up to date with version 0.3.0')
   })
 
   /// Without this the only trace of a 3 a.m. rollback is a version number
