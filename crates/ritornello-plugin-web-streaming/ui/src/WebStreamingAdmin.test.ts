@@ -822,6 +822,34 @@ describe('WebStreamingAdmin', () => {
     expect(inDialog('[data-explore-error]')!.textContent).toContain('this share is not mounted')
   })
 
+  it('keeps a dialog open on a click outside, with what was typed, and closes it by its cross', async () => {
+    const { w } = await mountAdmin({ entries: [video(1)], targets: ['nas'] })
+    // reka-ui listens for outside clicks from the next task on.
+    const outside = async (): Promise<void> => {
+      await new Promise((r) => setTimeout(r, 5))
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+        document.body.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }))
+      }
+      await flushPromises()
+    }
+    await w.find('[data-add-links]').trigger('click')
+    await flushPromises()
+    await typeDialog('[data-links]', VIDEO_URL)
+    await outside()
+    expect((inDialog('[data-links]') as HTMLTextAreaElement | null)?.value).toBe(VIDEO_URL)
+    await clickDialog('[data-slot="dialog-close"]')
+    expect(inDialog('[data-links]')).toBeNull()
+
+    await w.find('[data-entry-select]').setValue(true)
+    await w.find('[data-download]').trigger('click')
+    await flushPromises()
+    expect(inDialog('[data-step-where]')).not.toBeNull()
+    await outside()
+    expect(inDialog('[data-step-where]')).not.toBeNull()
+    await clickDialog('[data-slot="dialog-close"]')
+    expect(inDialog('[data-step-where]')).toBeNull()
+  })
+
   // ---- the downloads --------------------------------------------------------
 
   it('says what a row did otherwise than asked, and that it is converting', async () => {
@@ -880,6 +908,60 @@ describe('WebStreamingAdmin', () => {
     expect(w.find('[data-job]').text()).toContain('Download 7 to nas/rock')
     await w.find('[data-job-cancel]').trigger('click')
     expect(s.putsOf('cancel')).toEqual([{ op: 'cancel', job: 7 }])
+  })
+
+  it('says what a queued download holds before its turn comes', async () => {
+    // "Download 10 to music/Anne, queued", and nothing of its content.
+    const { w } = await mountAdmin({
+      jobs: [{
+        id: 10, presets: [1, 2], target: { root: 'music', path: 'Anne' }, state: 'queued', rows: [],
+        unreached: [
+          { preset: 1, title: 'A song', kind: 'video', count: null },
+          { preset: 2, title: 'An album', kind: 'playlist', count: 80 },
+        ],
+      }],
+    })
+    expect(w.find('[data-job-count]').text()).toBe('81 videos')
+    expect(w.findAll('[data-job-unreached]'), 'an album: folded').toHaveLength(0)
+    expect(w.find('[data-job-bar]').exists(), 'not started').toBe(false)
+    const fold = w.find('[data-job-fold]')
+    expect(fold.attributes('aria-expanded')).toBe('false')
+    await fold.trigger('click')
+    expect(w.findAll('[data-job-unreached]').map((r) => r.findAll('span').map((x) => x.text()))).toEqual([
+      ['A song', 'waiting'], ['An album', '80 videos', 'waiting'],
+    ])
+  })
+
+  it('says where a whole running download stands, folded or not', async () => {
+    const row = (i: number, state: Job['rows'][number]['state'], percent?: number) =>
+      ({ preset: 1, id: `v${i}`, title: `Track ${i}`, state, percent })
+    const { w } = await mountAdmin({
+      jobs: [{
+        id: 3, presets: [1, 2], target: { root: 'nas', path: '' }, state: 'running',
+        rows: [
+          row(1, 'done', 100), row(2, 'failed'), row(3, 'skipped'), row(4, 'running', 50),
+          ...[5, 6, 7, 8, 9].map((i) => row(i, 'pending')),
+        ],
+        unreached: [{ preset: 2, title: 'Last', kind: 'video', count: null }],
+      }],
+    })
+    // Three over and half of the fourth, of ten.
+    expect(w.find('[data-job-progress]').text()).toBe('3 of 10, 35%')
+    expect(w.find('[data-job-bar]').attributes('aria-valuenow')).toBe('35')
+    expect(w.find('[data-job-failed]').text()).toBe('1 failed')
+    // Folded: the track in progress alone, under its own title.
+    expect(w.findAll('[data-job-row]').map((r) => r.findAll('span').map((x) => x.text()))).toEqual([['Track 4', 'running 50%']])
+    await w.find('[data-job-fold]').trigger('click')
+    expect(w.findAll('[data-job-row]')).toHaveLength(9)
+    expect(w.findAll('[data-job-unreached]')).toHaveLength(1)
+  })
+
+  it('leaves a single track without a count, a bar or a fold', async () => {
+    const { w } = await mountAdmin({
+      jobs: [{ id: 1, presets: [1], target: { root: 'nas', path: '' }, state: 'running', rows: [{ preset: 1, id: 'a', title: 'One', state: 'running', percent: 42 }] }],
+    })
+    for (const part of ['count', 'progress', 'bar', 'fold']) expect(w.find(`[data-job-${part}]`).exists(), part).toBe(false)
+    expect(w.find('[data-job-row]').text()).toContain('running 42%')
   })
 
   it('offers no cancel for a job that is over', async () => {

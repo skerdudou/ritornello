@@ -3108,6 +3108,11 @@ a folder of a share, in the format chosen in the dialog:
   `.png` or `.webp`. One exception: a webp to put **inside an m4a**, which has
   no code for that format, goes in as a jpeg. When the largest one is missing (an album's 1200-pixel
   one answers 404), the next sizes are tried, then the first video's.
+- **What the page shows of a job.** How many tracks it holds, before it starts
+  too: the presets whose turn has not come are listed by title, a playlist
+  with the count last read. While it runs, how many tracks are over and the
+  whole job's percentage, with a bar. Past eight tracks it starts folded, the
+  track in progress alone staying in sight.
 - **Jobs.** One at a time, one video at a time so one failure never stops a
   playlist; progress read from `--newline --progress-template`; cancellable;
   the last twenty are kept in `jobs.json`, and the page's "Clear finished"
