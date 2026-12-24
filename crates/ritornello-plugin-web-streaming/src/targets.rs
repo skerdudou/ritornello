@@ -81,6 +81,9 @@ pub enum TargetError {
     Escapes,
     /// The share did not answer in time.
     Unresponsive,
+    /// No room left: the disk is full, or the quota of the account the share
+    /// is mounted with is reached (a NAS reports it as the free space).
+    Full,
     Io(String),
 }
 
@@ -92,6 +95,7 @@ impl std::fmt::Display for TargetError {
             TargetError::NotMounted => write!(f, "the root is not mounted"),
             TargetError::Escapes => write!(f, "the folder is not inside the root"),
             TargetError::Unresponsive => write!(f, "the share did not answer in time"),
+            TargetError::Full => write!(f, "the share is full, or its account's quota is reached"),
             TargetError::Io(e) => write!(f, "{e}"),
         }
     }
@@ -151,6 +155,26 @@ where
         Ok(Ok(Err(e))) => Err(TargetError::Io(e.to_string())),
         Ok(Ok(Ok(v))) => Ok(v),
     }
+}
+
+/// The bytes the service may still write in `dir`'s filesystem, a share's
+/// quota included. `u64::MAX` when the filesystem gives no size at all.
+pub fn free_bytes(dir: &Path) -> io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes())?;
+    let mut st = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a valid C string and `st` a buffer of the right type,
+    // read only once the call says it filled it.
+    if unsafe { libc::statvfs(path.as_ptr(), st.as_mut_ptr()) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let st = unsafe { st.assume_init() };
+    if st.f_blocks == 0 {
+        return Ok(u64::MAX);
+    }
+    // 32 bits wide on the Pi, 64 elsewhere.
+    #[allow(clippy::unnecessary_cast)]
+    Ok((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
 }
 
 /// `base` joined with `path`, canonicalised, and checked to lie under the

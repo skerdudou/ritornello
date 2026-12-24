@@ -43,6 +43,7 @@ fault_not_writable = "este recurso compartido no admite escritura"
 fault_not_mounted = "este recurso compartido no está montado"
 fault_escapes = "este nombre de carpeta no está permitido"
 fault_unresponsive = "el recurso compartido no respondió a tiempo"
+fault_share_full = "el recurso compartido está lleno, o se ha alcanzado la cuota de su cuenta en el NAS"
 fault_io = "el recurso compartido respondió: {detail}"
 
 fault_failed_silent = "yt-dlp se detuvo sin decir por qué"
