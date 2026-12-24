@@ -356,10 +356,23 @@ fn jobs_for_page(jobs: &[ritornello_plugin_web_streaming::jobs::Job]) -> serde_j
             item["detail"] = serde_json::to_value(reason::coded(&text)).unwrap_or_default();
         }
     };
-    for job in value.as_array_mut().into_iter().flatten() {
-        // The snapshot is the job's own, not the page's.
+    for (job, known) in value.as_array_mut().into_iter().flatten().zip(jobs) {
+        // The snapshot is the job's own, not the page's: what it gets is the
+        // presets with no row yet, so that a queued download, or the rest of
+        // a running one, already says what it holds. One line per preset, a
+        // playlist's count included: its videos get their rows once it is
+        // read, when its turn comes.
         if let Some(fields) = job.as_object_mut() {
             fields.remove("entries");
+            let unreached: Vec<serde_json::Value> = known
+                .entries
+                .iter()
+                .filter(|e| !known.rows.iter().any(|r| r.preset == e.preset))
+                .map(|e| serde_json::json!({ "preset": e.preset, "title": e.title, "kind": e.kind, "count": e.count }))
+                .collect();
+            if !unreached.is_empty() {
+                fields.insert("unreached".into(), unreached.into());
+            }
         }
         code_the_detail(job);
         for row in job["rows"].as_array_mut().into_iter().flatten() {

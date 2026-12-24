@@ -27,7 +27,9 @@ const text = ref('')
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="sm:max-w-lg">
+    <!-- A click outside does not close it: it would lose the links pasted
+         to a slip of the finger. The cross, the button and Escape do. -->
+    <DialogContent class="sm:max-w-lg" @interact-outside.prevent>
       <DialogHeader>
         <DialogTitle>{{ t('dlg_add_title') }}</DialogTitle>
         <DialogDescription>{{ t('add_placeholder') }}</DialogDescription>

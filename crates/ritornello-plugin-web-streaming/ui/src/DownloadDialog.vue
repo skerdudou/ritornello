@@ -221,7 +221,9 @@ function formatLabel(f: Format): string {
 
 <template>
   <Dialog :open="open" @update:open="emit('update:open', $event)">
-    <DialogContent class="sm:max-w-lg">
+    <!-- A click outside does not close it: it would lose the names typed, the folder and the choices
+         to a slip of the finger. The cross, the button and Escape do. -->
+    <DialogContent class="sm:max-w-lg" @interact-outside.prevent>
       <DialogHeader>
         <DialogTitle>{{ t('dlg_download_title') }}</DialogTitle>
         <DialogDescription data-step :data-step-name="step">

@@ -936,6 +936,35 @@ fn a_reason_the_plugin_wrote_is_a_code_and_an_outside_voice_stays_raw() {
     assert!(v[0]["rows"][3].get("detail").is_none());
 }
 
+/// A download of several presets says what it holds before their turn comes:
+/// the page only showed "queued", and nothing of its content.
+#[test]
+fn a_job_tells_the_page_the_presets_it_has_not_reached() {
+    use ritornello_plugin_web_streaming::download::VideoState;
+    use ritornello_plugin_web_streaming::jobs::{Job, JobState, Row};
+    let entry = |preset: u8, title: &str, kind, count| Entry {
+        preset, url: format!("https://x/{preset}"), kind, title: title.into(), channel: None, count, site: None, identity: None,
+    };
+    let mut job = Job {
+        id: 1,
+        presets: vec![2, 5],
+        entries: vec![entry(2, "One", Kind::Video, None), entry(5, "An album", Kind::Playlist, Some(80))],
+        target: Target { root: "nas".into(), path: String::new() },
+        state: JobState::Queued,
+        rows: Vec::new(),
+        options: Default::default(),
+    };
+    let one = json!({ "preset": 2, "title": "One", "kind": "video", "count": null });
+    let album = json!({ "preset": 5, "title": "An album", "kind": "playlist", "count": 80 });
+    assert_eq!(jobs_for_page(std::slice::from_ref(&job))[0]["unreached"], json!([one, album]));
+    // Its turn come, a preset has its own rows.
+    job.rows.push(Row { preset: 2, id: "x".into(), title: "One".into(), state: VideoState::Running, percent: None, notes: Vec::new() });
+    assert_eq!(jobs_for_page(std::slice::from_ref(&job))[0]["unreached"], json!([album]));
+    job.rows.push(Row { preset: 5, id: "y".into(), title: "Track".into(), state: VideoState::Pending, percent: None, notes: Vec::new() });
+    let v = jobs_for_page(&[job]);
+    assert!(v[0].get("unreached").is_none() && v[0].get("entries").is_none(), "{v}");
+}
+
 /// A real failure, end to end: the update runs (no python3 on this machine's
 /// empty search path) and the page's data carries its code, not its English.
 #[tokio::test]

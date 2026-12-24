@@ -133,6 +133,35 @@ export interface Job {
   state: 'queued' | 'running' | 'done' | 'cancelled' | 'failed'
   detail?: Fault
   rows: JobRow[]
+  /** The presets that have no row yet: their turn has not come. */
+  unreached?: { preset: number; title: string; kind: 'video' | 'playlist'; count: number | null }[]
+}
+
+/** Where a whole job stands, in tracks. */
+export interface JobProgress {
+  /** Every track it holds, a playlist not read yet for as many as last known. */
+  total: number
+  /** Those that are over, however they ended. */
+  over: number
+  failed: number
+  /** 0 to 100, the track in progress counted for its own part. */
+  percent: number
+}
+
+export function jobProgress(j: Job): JobProgress {
+  const coming = (j.unreached ?? []).reduce((n, u) => n + (u.kind === 'playlist' ? (u.count ?? 1) : 1), 0)
+  const total = j.rows.length + coming
+  let over = 0
+  let failed = 0
+  let part = 0
+  for (const r of j.rows) {
+    if (r.state === 'running') part += (r.percent ?? 0) / 100
+    // Downloaded, only its file left to finish.
+    else if (r.state === 'converting') part += 1
+    else if (r.state !== 'pending') over += 1
+    if (r.state === 'failed') failed += 1
+  }
+  return { total, over, failed, percent: total ? Math.min(100, Math.floor(((over + part) / total) * 100)) : 0 }
 }
 
 export interface UpdateFault {
