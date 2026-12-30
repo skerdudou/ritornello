@@ -24,18 +24,18 @@
     "jsdom": "^31.3.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^6.0.3",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2",
     "vue": "^3.5.48",
-    "vue-tsc": "^3.4.4"
+    "vue-tsc": "^3.4.5"
   },
   "dependencies": {
     "@radix-icons/vue": "^1.0.0",
-    "@tanstack/vue-table": "^9.3.1",
+    "@tanstack/vue-table": "^9.3.8",
     "@vueuse/core": "^14.4.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "reka-ui": "^2.12.0",
+    "reka-ui": "^2.13.1",
     "tailwind-merge": "^3.7.3",
     "vue-draggable-plus": "0.6.1",
     "vue-sonner": "^2.1.0"
