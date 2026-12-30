@@ -13,7 +13,7 @@
     "@radix-icons/vue": "^1.0.0",
     "@ritornello/ui": "^0.1.0",
     "vue": "^3.5.48",
-    "vue-router": "^5.7.6"
+    "vue-router": "^5.7.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",
@@ -24,8 +24,8 @@
     "jsdom": "^31.3.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^6.0.3",
-    "vite": "^8.4.4",
+    "vite": "^8.4.6",
     "vitest": "^5.1.2",
-    "vue-tsc": "^3.4.4"
+    "vue-tsc": "^3.4.5"
   }
 }
